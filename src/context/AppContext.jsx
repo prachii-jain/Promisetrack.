@@ -132,7 +132,7 @@ export function AppProvider({ children }) {
         clearState();
         setAuthLoading(false);
         setDataLoading(false);
-      } else if (changed || event === 'USER_UPDATED' || event === 'SIGNED_IN') {
+      } else if (changed || event === 'USER_UPDATED' || event === 'SIGNED_IN' || event === 'PASSWORD_RECOVERY') {
         loadForUser(nextSession.user, { silent: !changed });
       }
     });
@@ -162,13 +162,13 @@ export function AppProvider({ children }) {
     };
   }, [user?.id, session?.user, loadForUser]);
 
-  // Auth actions
+  // Auth actions (throw original Supabase error so callers can inspect error.code / error.status)
   const login = async (email, password) => {
     const { data: res, error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw error;
     activeUserIdRef.current = res.user.id;
     const profile = await loadForUser(res.user);
     if (!profile) {
@@ -189,7 +189,7 @@ export function AppProvider({ children }) {
         },
       },
     });
-    if (error) throw new Error(error.message);
+    if (error) throw error;
     // If email confirmation is disabled on the project, session may exist immediately.
     if (res.session?.user) {
       activeUserIdRef.current = res.session.user.id;
@@ -199,18 +199,36 @@ export function AppProvider({ children }) {
     return { needsConfirmation: true };
   };
 
+  const resendConfirmation = async (email) => {
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: email.trim(),
+      options: {
+        emailRedirectTo: appUrl('login'),
+      },
+    });
+    if (error) throw error;
+  };
+
   const requestPasswordReset = async (email) => {
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
       redirectTo: appUrl('reset-password'),
     });
-    if (error) throw new Error(error.message);
+    if (error) throw error;
   };
 
-  const completePasswordSetup = async (password, { markInvite = false } = {}) => {
+  const completePasswordSetup = async (password, { markInvite = false, signOutAfter = false } = {}) => {
     const { error } = await supabase.auth.updateUser({ password });
-    if (error) throw new Error(error.message);
+    if (error) throw error;
     if (markInvite) {
-      await supabase.rpc('mark_invite_accepted');
+      const { error: inviteErr } = await supabase.rpc('mark_invite_accepted');
+      if (inviteErr) throw inviteErr;
+    }
+    if (signOutAfter) {
+      await supabase.auth.signOut({ scope: 'global' });
+      activeUserIdRef.current = null;
+      clearState();
+      return null;
     }
     const { data: { user: authUser } } = await supabase.auth.getUser();
     if (authUser) {
@@ -415,6 +433,7 @@ export function AppProvider({ children }) {
     refresh,
     login,
     register,
+    resendConfirmation,
     requestPasswordReset,
     completePasswordSetup,
     emailTaken,
