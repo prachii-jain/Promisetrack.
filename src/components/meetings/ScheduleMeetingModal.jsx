@@ -26,10 +26,14 @@ export default function ScheduleMeetingModal({ meeting, onClose }) {
   const people = data.users.filter((u) => u.id !== user.id &&
     (user.role === 'admin' || scope.members.some((x) => x.id === u.id) || values.attendeeIds.includes(u.id)));
   const toggle = (id) => setValues((v) => ({ ...v, attendeeIds: v.attendeeIds.includes(id) ? v.attendeeIds.filter((x) => x !== id) : [...v.attendeeIds, id] }));
-  const save = (v) => {
-    saveMeeting({ organizerId: user.id, roomCode: uid('room') + uid('k'), ...v, duration: Number(v.duration) });
-    toast(meeting ? 'Meeting updated' : 'Meeting scheduled');
-    onClose();
+  const save = async (v) => {
+    try {
+      await saveMeeting({ organizerId: user.id, roomCode: uid('room') + uid('k'), ...v, duration: Number(v.duration) });
+      toast(meeting ? 'Meeting updated' : 'Meeting scheduled');
+      onClose();
+    } catch (err) {
+      toast(err.message || 'Could not save meeting', 'error');
+    }
   };
 
   return (

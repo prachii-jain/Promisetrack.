@@ -29,7 +29,14 @@ export default function Notifications() {
   return (
     <>
       <PageHeader title="Notifications" subtitle={`${unread} unread`}>
-        <Button variant="secondary" disabled={!unread} onClick={() => { markAllRead(); toast('All marked as read'); }}>
+        <Button variant="secondary" disabled={!unread} onClick={async () => {
+          try {
+            await markAllRead();
+            toast('All marked as read');
+          } catch (err) {
+            toast(err.message || 'Could not update notifications', 'error');
+          }
+        }}>
           <CheckCheck size={16} /> Mark all read
         </Button>
       </PageHeader>
@@ -48,7 +55,13 @@ export default function Notifications() {
                   <p className={`text-sm ${n.read ? '' : 'font-bold'}`}>{n.message}</p>
                   <p className="text-xs text-slate-500">{label} · {fmtDate(n.date)}</p>
                 </div>
-                <button type="button" className="text-xs font-semibold text-navy-600 hover:underline" onClick={() => markRead(n.id, !n.read)}>
+                <button type="button" className="text-xs font-semibold text-navy-600 hover:underline" onClick={async () => {
+                  try {
+                    await markRead(n.id, !n.read);
+                  } catch (err) {
+                    toast(err.message || 'Could not update notification', 'error');
+                  }
+                }}>
                   Mark as {n.read ? 'unread' : 'read'}
                 </button>
               </li>

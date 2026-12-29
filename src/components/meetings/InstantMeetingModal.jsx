@@ -12,14 +12,18 @@ export default function InstantMeetingModal({ onClose }) {
   const [teamId, setTeamId] = useState(scope.teams[0]?.id ?? '');
   const [meeting, setMeeting] = useState(null);
 
-  const start = () => {
+  const start = async () => {
     const m = {
-      id: uid('m'), roomCode: uid('room') + uid('k'), title: 'Instant meeting', date: isoDate(), time: new Date().toTimeString().slice(0, 5),
+      roomCode: uid('room') + uid('k'), title: 'Instant meeting', date: isoDate(), time: new Date().toTimeString().slice(0, 5),
       duration: 60, teamId, organizerId: user.id, agenda: '', description: '', location: 'Online',
       attendeeIds: data.users.filter((u) => u.role === 'employee' && u.teamId === teamId).map((u) => u.id),
     };
-    saveMeeting(m);
-    setMeeting(m);
+    try {
+      const saved = await saveMeeting(m);
+      setMeeting(saved);
+    } catch (err) {
+      toast(err.message || 'Could not start meeting', 'error');
+    }
   };
   const copy = () => navigator.clipboard.writeText(inviteLink(meeting)).then(() => toast('Link copied'), () => toast('Select the link and copy it'));
 

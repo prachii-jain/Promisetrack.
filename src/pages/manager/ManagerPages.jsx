@@ -62,9 +62,13 @@ export function DeadlineRequests() {
   const [status, setStatus] = useState('Pending');
   const rows = scope.extensions.filter((e) => !status || e.status === status);
 
-  const decide = (id, approve) => {
-    decideExtension(id, approve);
-    toast(`Extension ${approve ? 'approved' : 'rejected'}`);
+  const decide = async (id, approve) => {
+    try {
+      await decideExtension(id, approve);
+      toast(`Extension ${approve ? 'approved' : 'rejected'}`);
+    } catch (err) {
+      toast(err.message || 'Could not update request', 'error');
+    }
   };
 
   return (

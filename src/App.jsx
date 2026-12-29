@@ -2,7 +2,7 @@ import { lazy, useEffect } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import DashboardLayout from './components/DashboardLayout';
 import { useApp } from './context/AppContext';
-import { ForgotPassword, Login, Register } from './pages/auth/AuthPages';
+import { AcceptInvite, ForgotPassword, Login, Register, ResetPassword } from './pages/auth/AuthPages';
 import Landing from './pages/public/Landing';
 
 // Dashboard pages (and the chart library) load only after sign-in.
@@ -39,9 +39,31 @@ const ROUTES = {
   },
 };
 
+function FullScreenLoader() {
+  return (
+    <div role="status" aria-label="Loading" className="flex min-h-screen items-center justify-center bg-slate-100 p-6">
+      <div className="w-full max-w-sm space-y-3">
+        {[1, 2].map((i) => <div key={i} className="h-14 animate-pulse rounded-2xl bg-slate-200" />)}
+      </div>
+    </div>
+  );
+}
+
 function Guard({ role }) {
-  const { user } = useApp();
-  if (!user) return <Navigate to="/login" replace />;
+  const { user, authLoading, dataLoading, authError } = useApp();
+  if (authLoading || (dataLoading && !user)) return <FullScreenLoader />;
+  if (!user) {
+    if (authError) {
+      return (
+        <div className="flex min-h-screen flex-col items-center justify-center gap-3 p-6 text-center">
+          <h1 className="text-xl font-bold text-navy-900">Unable to load workspace</h1>
+          <p className="max-w-md text-sm text-slate-600">{authError}</p>
+          <Link to="/login" className="font-semibold text-navy-600 underline">Back to login</Link>
+        </div>
+      );
+    }
+    return <Navigate to="/login" replace />;
+  }
   if (user.role !== role) return <Navigate to={`/${user.role}`} replace />;
   return <DashboardLayout />;
 }
@@ -66,6 +88,8 @@ export default function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/accept-invite" element={<AcceptInvite />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
       {Object.entries(ROUTES).map(([role, pages]) => (
         <Route key={role} path={`/${role}`} element={<Guard role={role} />}>
           <Route index element={<Overview />} />

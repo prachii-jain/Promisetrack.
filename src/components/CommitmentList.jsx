@@ -9,7 +9,8 @@ import CommitmentForm from './CommitmentForm';
 import { Confirm, Empty, IconButton, Modal, Progress, SearchBar, Select, StatusBadge } from './ui';
 
 export default function CommitmentList({ items, canManage }) {
-  const { data, scope, nameOf, teamName, deleteCommitment } = useApp();
+  const { data, scope, chainNodes, nameOf, teamName, deleteCommitment } = useApp();
+  const blockerPool = chainNodes.length ? chainNodes : data.commitments;
   const toast = useToast();
   const [params] = useSearchParams();
   const [q, setQ] = useState('');
@@ -46,7 +47,7 @@ export default function CommitmentList({ items, canManage }) {
               </div>
               <h3 className="font-bold text-navy-900">{c.title}</h3>
               <p className="text-xs text-slate-500">{nameOf(c.ownerId)} · {teamName(c.teamId)} · Due {fmtDate(c.due)}</p>
-              {blockers(c, data.commitments).length > 0 && (
+              {blockers(c, blockerPool).length > 0 && (
                 <p className="flex items-center gap-1 text-xs font-semibold text-amber-700"><AlertTriangle size={14} /> At risk from a delayed dependency</p>
               )}
               <div className="mt-auto"><Progress value={c.progress} /></div>
@@ -66,7 +67,14 @@ export default function CommitmentList({ items, canManage }) {
       )}
       {modal?.type === 'delete' && (
         <Confirm title="Delete commitment?" message={`"${modal.c.title}" will be permanently removed.`} onClose={close}
-          onConfirm={() => { deleteCommitment(modal.c.id); toast('Commitment deleted'); }} />
+          onConfirm={async () => {
+            try {
+              await deleteCommitment(modal.c.id);
+              toast('Commitment deleted');
+            } catch (err) {
+              toast(err.message || 'Could not delete commitment', 'error');
+            }
+          }} />
       )}
     </>
   );

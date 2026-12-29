@@ -42,7 +42,15 @@ export function CancelDialog({ meeting, onClose }) {
       <p className="mb-4 text-sm text-slate-600">“{meeting.title}” will move to Cancelled.</p>
       <div className="flex justify-end gap-2">
         <Button variant="secondary" onClick={onClose}>Keep meeting</Button>
-        <Button variant="danger" onClick={() => { saveMeeting({ ...meeting, status: 'Cancelled' }); toast('Meeting cancelled'); onClose(); }}>Cancel meeting</Button>
+        <Button variant="danger" onClick={async () => {
+          try {
+            await saveMeeting({ ...meeting, status: 'Cancelled' });
+            toast('Meeting cancelled');
+            onClose();
+          } catch (err) {
+            toast(err.message || 'Could not cancel meeting', 'error');
+          }
+        }}>Cancel meeting</Button>
       </div>
     </Modal>
   );

@@ -21,10 +21,14 @@ export default function Profile() {
     return e;
   });
 
-  const save = (v) => {
-    saveUser({ ...user, ...v, password: v.password });
-    form.setValues({ ...v, password: '' });
-    toast('Profile saved');
+  const save = async (v) => {
+    try {
+      const res = await saveUser({ ...user, ...v, password: v.password });
+      form.setValues({ ...v, password: '' });
+      toast(res?.emailChangePending ? 'Profile saved. Confirm your new email from your inbox.' : 'Profile saved');
+    } catch (err) {
+      toast(err.message || 'Could not save profile', 'error');
+    }
   };
 
   return (
@@ -42,11 +46,15 @@ export default function Profile() {
         <div className="space-y-4">
           {isAdmin ? (
             <>
-              <form className="card space-y-3" onSubmit={(e) => {
+              <form className="card space-y-3" onSubmit={async (e) => {
                 e.preventDefault();
                 if (company.trim().length < 2) return toast('Enter a company name', 'error');
-                renameCompany(company.trim());
-                toast('Company updated');
+                try {
+                  await renameCompany(company.trim());
+                  toast('Company updated');
+                } catch (err) {
+                  toast(err.message || 'Could not update company', 'error');
+                }
               }}>
                 <h2 className="font-bold">Company</h2>
                 <Field label="Company name"><input className="input" value={company} onChange={(e) => setCompany(e.target.value)} /></Field>

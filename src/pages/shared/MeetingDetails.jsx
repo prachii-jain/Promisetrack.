@@ -19,7 +19,15 @@ export default function MeetingDetails() {
   if (!m) return <Empty text="This meeting is not available to you." />;
 
   const status = meetingStatus(m);
-  const setStatus = (next) => { saveMeeting({ ...m, status: next }); toast(`Meeting ${next.toLowerCase()}`); setModal(null); };
+  const setStatus = async (next) => {
+    try {
+      await saveMeeting({ ...m, status: next });
+      toast(`Meeting ${next.toLowerCase()}`);
+      setModal(null);
+    } catch (err) {
+      toast(err.message || 'Could not update meeting', 'error');
+    }
+  };
   const made = data.commitments.filter((c) => c.meetingId === m.id);
 
   return (

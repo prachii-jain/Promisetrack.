@@ -53,7 +53,7 @@ export default function DashboardLayout() {
             </NavLink>
           ))}
         </nav>
-        <button type="button" onClick={() => { navigate('/login'); logout(); }}
+        <button type="button" onClick={async () => { await logout(); navigate('/login'); }}
           className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-300 hover:bg-navy-800">
           <LogOut size={18} /> Log out
         </button>

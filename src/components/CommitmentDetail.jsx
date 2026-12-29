@@ -6,37 +6,53 @@ import { blockers, fmtDate, isoDate, statusOf } from '../utils/helpers';
 import { Button, Field, Modal, Progress, StatusBadge } from './ui';
 
 export default function CommitmentDetail({ id, onClose }) {
-  const { data, user, nameOf, teamName, setProgress, requestExtension } = useApp();
+  const { data, user, chainNodes, nameOf, teamName, setProgress, requestExtension } = useApp();
   const toast = useToast();
   const c = data.commitments.find((x) => x.id === id);
   const [value, setValue] = useState(c?.progress ?? 0);
   const [text, setText] = useState('');
   const [ext, setExt] = useState({ date: '', reason: '' });
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   if (!c) return null;
 
   const isOwner = c.ownerId === user.id;
   const open = c.status !== 'Completed';
-  const late = blockers(c, data.commitments);
+  const blockerPool = chainNodes.length ? chainNodes : data.commitments;
+  const late = blockers(c, blockerPool);
   const requests = data.extensions.filter((e) => e.commitmentId === id);
   const hasPending = requests.some((e) => e.status === 'Pending');
   const minDate = c.due > isoDate() ? c.due : isoDate();
 
-  const save = (progress) => {
-    setProgress(id, progress, text.trim());
-    setValue(progress);
-    setText('');
-    toast(progress === 100 ? 'Marked as completed' : 'Progress saved');
+  const save = async (progress) => {
+    setBusy(true);
+    try {
+      await setProgress(id, progress, text.trim());
+      setValue(progress);
+      setText('');
+      toast(progress === 100 ? 'Marked as completed' : 'Progress saved');
+    } catch (err) {
+      toast(err.message || 'Could not update progress', 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const sendRequest = (e) => {
+  const sendRequest = async (e) => {
     e.preventDefault();
     if (!ext.date || ext.date <= minDate) return setError(`Pick a date after ${fmtDate(minDate)}.`);
     if (ext.reason.trim().length < 10) return setError('Explain the reason (at least 10 characters).');
-    requestExtension(id, ext.date, ext.reason.trim());
-    setExt({ date: '', reason: '' });
-    setError('');
-    toast('Extension request sent');
+    setBusy(true);
+    try {
+      await requestExtension(id, ext.date, ext.reason.trim());
+      setExt({ date: '', reason: '' });
+      setError('');
+      toast('Extension request sent');
+    } catch (err) {
+      toast(err.message || 'Could not send request', 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -51,7 +67,7 @@ export default function CommitmentDetail({ id, onClose }) {
         </dl>
         {late.length > 0 && (
           <p className="rounded-lg bg-amber-50 p-3 text-amber-800">
-            At risk: waiting on {late.map((b) => `"${b.title}" (${nameOf(b.ownerId)})`).join(', ')}.
+            At risk: waiting on {late.map((b) => `"${b.title}" (${b.ownerName ?? nameOf(b.ownerId)})`).join(', ')}.
           </p>
         )}
         <Progress value={c.progress} />
@@ -65,8 +81,8 @@ export default function CommitmentDetail({ id, onClose }) {
               <textarea className="input" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="What changed?" />
             </Field>
             <div className="flex flex-wrap gap-2">
-              <Button onClick={() => save(value)}>Save update</Button>
-              <Button variant="success" onClick={() => save(100)}><CheckCircle2 size={16} /> Mark completed</Button>
+              <Button disabled={busy} onClick={() => save(value)}>Save update</Button>
+              <Button disabled={busy} variant="success" onClick={() => save(100)}><CheckCircle2 size={16} /> Mark completed</Button>
             </div>
           </div>
         )}
@@ -95,7 +111,7 @@ export default function CommitmentDetail({ id, onClose }) {
             <h3 className="font-bold">Request a deadline extension</h3>
             <Field label="New deadline"><input type="date" className="input" min={minDate} value={ext.date} onChange={(e) => setExt({ ...ext, date: e.target.value })} /></Field>
             <Field label="Reason" error={error}><input className="input" value={ext.reason} onChange={(e) => setExt({ ...ext, reason: e.target.value })} /></Field>
-            <Button type="submit" variant="secondary">Send request</Button>
+            <Button disabled={busy} type="submit" variant="secondary">Send request</Button>
           </form>
         )}
       </div>

@@ -4,7 +4,7 @@ import { downstream, isoDate, PRIORITIES } from '../utils/helpers';
 import { Field, FormActions, useForm } from './ui';
 
 export default function CommitmentForm({ commitment, defaults, onClose }) {
-  const { data, user, scope, saveCommitment, teamName } = useApp();
+  const { data, user, scope, chainNodes, saveCommitment, teamName } = useApp();
   const toast = useToast();
 
   const teamIds = new Set(scope.teams.map((t) => t.id));
@@ -30,8 +30,9 @@ export default function CommitmentForm({ commitment, defaults, onClose }) {
     ? data.teams.filter((t) => t.id === owner.teamId)
     : scope.teams.filter((t) => !owner || t.managerId === owner.id || t.id === values.teamId);
 
-  // Excluding itself and its dependents prevents circular chains.
-  const blocked = commitment ? downstream(commitment.id, data.commitments).add(commitment.id) : new Set();
+  // Excluding itself and its dependents (including cross-team chains) prevents circular chains.
+  const graphPool = chainNodes.length ? [...data.commitments, ...chainNodes.filter((n) => !data.commitments.some((c) => c.id === n.id))] : data.commitments;
+  const blocked = commitment ? downstream(commitment.id, graphPool).add(commitment.id) : new Set();
   const candidates = scope.commitments.filter((c) => !blocked.has(c.id));
 
   const chooseOwner = (e) => {
@@ -42,10 +43,14 @@ export default function CommitmentForm({ commitment, defaults, onClose }) {
   const toggle = (id) =>
     setValues((v) => ({ ...v, dependsOn: v.dependsOn.includes(id) ? v.dependsOn.filter((x) => x !== id) : [...v.dependsOn, id] }));
 
-  const save = (v) => {
-    saveCommitment({ ...v, title: v.title.trim(), meetingId: v.meetingId || null });
-    toast(commitment ? 'Commitment updated' : 'Commitment created');
-    onClose(true);
+  const save = async (v) => {
+    try {
+      await saveCommitment({ ...v, title: v.title.trim(), meetingId: v.meetingId || null });
+      toast(commitment ? 'Commitment updated' : 'Commitment created');
+      onClose(true);
+    } catch (err) {
+      toast(err.message || 'Could not save commitment', 'error');
+    }
   };
 
   return (

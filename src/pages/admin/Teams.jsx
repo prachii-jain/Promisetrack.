@@ -17,10 +17,14 @@ function TeamForm({ team, onClose }) {
     return e;
   });
   return (
-    <form noValidate className="space-y-3" onSubmit={submit((v) => {
-      saveTeam({ ...v, name: v.name.trim() });
-      toast(team ? 'Team updated' : 'Team created');
-      onClose();
+    <form noValidate className="space-y-3" onSubmit={submit(async (v) => {
+      try {
+        await saveTeam({ ...v, name: v.name.trim() });
+        toast(team ? 'Team updated' : 'Team created');
+        onClose();
+      } catch (err) {
+        toast(err.message || 'Could not save team', 'error');
+      }
     })}>
       <Field label="Team name" error={errors.name}><input {...bind('name')} /></Field>
       <Field label="Manager" error={errors.managerId}>
@@ -84,7 +88,14 @@ export default function Teams() {
       )}
       {modal?.type === 'delete' && (
         <Confirm title={`Delete ${modal.t.name}?`} message="The team and its meetings will be removed." onClose={() => setModal(null)}
-          onConfirm={() => { deleteTeam(modal.t.id); toast('Team deleted'); }} />
+          onConfirm={async () => {
+            try {
+              await deleteTeam(modal.t.id);
+              toast('Team deleted');
+            } catch (err) {
+              toast(err.message || 'Could not delete team', 'error');
+            }
+          }} />
       )}
     </>
   );

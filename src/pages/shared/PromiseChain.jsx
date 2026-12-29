@@ -46,22 +46,22 @@ function layout(chains) {
 }
 
 export default function PromiseChain() {
-  const { data, user, scope, nameOf } = useApp();
+  const { chainNodes } = useApp();
   const [selected, setSelected] = useState(null);
   const [open, setOpen] = useState(null);
   const [chainId, setChainId] = useState('');
 
-  // Show every chain that touches something this role can see, so upstream delays are visible.
-  const mine = new Set(scope.commitments.map((c) => c.id));
-  const chains = buildChains(data.commitments).filter((g) => user.role === 'admin' || g.some((c) => mine.has(c.id)));
+  // chainNodes comes from get_promise_chain() RPC: minimal read-only projection for cross-team links
+  // (title, ownerName, teamName, due, status only — no descriptions, notes, or emails).
+  const chains = buildChains(chainNodes);
   const chainLabel = (g) => `${(g.find((c) => !c.dependsOn.length) ?? g[0]).title} (${g.length})`;
   const shown = chains.filter((g) => !chainId || g.some((c) => c.id === chainId));
   const nodes = shown.flat();
   const { pos, width, height } = layout(shown);
   const related = selected && nodes.some((c) => c.id === selected)
-    ? new Set([selected, ...upstream(selected, data.commitments), ...downstream(selected, data.commitments)])
+    ? new Set([selected, ...upstream(selected, chainNodes), ...downstream(selected, chainNodes)])
     : null;
-  const atRisk = nodes.filter((c) => blockers(c, data.commitments).length);
+  const atRisk = nodes.filter((c) => blockers(c, chainNodes).length);
 
   return (
     <>
@@ -91,9 +91,9 @@ export default function PromiseChain() {
               </defs>
               {nodes.flatMap((c) => c.dependsOn.filter((d) => pos.has(d)).map((d) => {
                 const a = pos.get(d), b = pos.get(c.id);
-                const up = data.commitments.find((x) => x.id === d);
+                const up = chainNodes.find((x) => x.id === d);
                 const late = c.status !== 'Completed' && up.status !== 'Completed' &&
-                  (statusOf(up) === 'Overdue' || blockers(up, data.commitments).length > 0 || up.due > c.due);
+                  (statusOf(up) === 'Overdue' || blockers(up, chainNodes).length > 0 || up.due > c.due);
                 const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2;
                 return (
                   <path key={`${d}-${c.id}`} fill="none" strokeWidth="2"
@@ -106,7 +106,7 @@ export default function PromiseChain() {
             </svg>
             {nodes.map((c) => {
               const p = pos.get(c.id);
-              const risk = blockers(c, data.commitments).length > 0;
+              const risk = blockers(c, chainNodes).length > 0;
               const status = statusOf(c);
               return (
                 <div key={c.id} style={{ left: p.x, top: p.y, width: W, height: H, borderTopColor: STATUS_COLORS[status] }}
@@ -116,15 +116,17 @@ export default function PromiseChain() {
                     ${related && !related.has(c.id) ? 'opacity-25' : ''}`}>
                   <button type="button" onClick={() => setSelected(c.id)} aria-pressed={selected === c.id} className="h-full w-full p-3 text-left">
                     <span className="line-clamp-2 pr-6 text-sm font-bold text-navy-900">{c.title}</span>
-                    <span className="mt-1 block text-xs text-slate-500">{nameOf(c.ownerId)} · {fmtDate(c.due)}</span>
+                    <span className="mt-1 block truncate text-xs text-slate-500">{c.ownerName} · {c.teamName} · {fmtDate(c.due)}</span>
                     <span className="mt-2 flex items-center justify-between">
                       <StatusBadge status={status} />
                       {risk && <span className="text-xs font-bold text-amber-700">At risk</span>}
                     </span>
                   </button>
-                  <button type="button" aria-label={`Details: ${c.title}`} onClick={() => setOpen(c.id)} className="absolute right-2 top-2 text-slate-400 hover:text-navy-700">
-                    <Eye size={16} />
-                  </button>
+                  {c.canViewDetails && (
+                    <button type="button" aria-label={`Details: ${c.title}`} onClick={() => setOpen(c.id)} className="absolute right-2 top-2 text-slate-400 hover:text-navy-700">
+                      <Eye size={16} />
+                    </button>
+                  )}
                 </div>
               );
             })}
