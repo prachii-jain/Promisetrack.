@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { MoreVertical } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { inviteLink, openMeetingTab } from '../../config/jitsi';
 import { useApp } from '../../context/AppContext';
 import { useToast } from '../../context/ToastContext';
+import { canJoin } from '../../utils/meetings';
 import { Button, Modal } from '../ui';
 
 export const Avatar = ({ name }) => (
@@ -14,6 +16,21 @@ export const Avatar = ({ name }) => (
 export const ButtonLink = ({ to, secondary, children }) => (
   <Link to={to} className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${secondary ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50' : 'bg-navy-700 text-white hover:bg-navy-800'}`}>{children}</Link>
 );
+
+export function JoinMeetingButton({ meeting, children = 'Join meeting' }) {
+  const toast = useToast();
+  if (!meeting || !canJoin(meeting)) return null;
+  const handleJoin = () => {
+    openMeetingTab(meeting, () => {
+      toast('Pop-up blocked. Please allow pop-ups for this site or copy the invite link to open it in a new tab.', 'error');
+    });
+  };
+  return (
+    <Button onClick={handleJoin} data-meeting-url={inviteLink(meeting)}>
+      {children}
+    </Button>
+  );
+}
 
 export function ActionMenu({ label, items }) {
   const [open, setOpen] = useState(false);

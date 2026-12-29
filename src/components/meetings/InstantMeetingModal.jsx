@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { inviteLink } from '../../config/jitsi';
 import { useApp } from '../../context/AppContext';
 import { useToast } from '../../context/ToastContext';
 import { isoDate, uid } from '../../utils/helpers';
 import { Button, Modal, Select } from '../ui';
+import { JoinMeetingButton } from './bits';
 
 export default function InstantMeetingModal({ onClose }) {
   const { data, user, scope, saveMeeting } = useApp();
@@ -40,7 +40,7 @@ export default function InstantMeetingModal({ onClose }) {
           <input className="input" readOnly aria-label="Invitation link" value={inviteLink(meeting)} />
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={copy}>Copy link</Button>
-            <Link to={`/${user.role}/meetings/${meeting.id}/room`}><Button>Join meeting</Button></Link>
+            <JoinMeetingButton meeting={meeting} />
           </div>
         </div>
       )}

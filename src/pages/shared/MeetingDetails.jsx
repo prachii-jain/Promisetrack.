@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import CommitmentForm from '../../components/CommitmentForm';
 import ScheduleMeetingModal from '../../components/meetings/ScheduleMeetingModal';
-import { ButtonLink, CancelDialog } from '../../components/meetings/bits';
+import { ButtonLink, CancelDialog, JoinMeetingButton } from '../../components/meetings/bits';
 import { Button, Empty, Modal, PageHeader } from '../../components/ui';
 import { inviteLink } from '../../config/jitsi';
 import { useApp } from '../../context/AppContext';
@@ -34,7 +34,7 @@ export default function MeetingDetails() {
     <>
       <PageHeader title={m.title} subtitle={`${fmtDate(m.date)} at ${m.time}, ${m.duration ?? 30} min, ${status}`}>
         <ButtonLink to={`/${user.role}/meetings`} secondary>Back</ButtonLink>
-        {canJoin(m) && <ButtonLink to="room">Join meeting</ButtonLink>}
+        {canJoin(m) && <JoinMeetingButton meeting={m}>Join meeting</JoinMeetingButton>}
         {canModify(user, m) && (
           <>
             <Button variant="secondary" onClick={() => setModal('edit')}>Edit</Button>

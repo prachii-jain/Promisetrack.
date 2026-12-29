@@ -2,7 +2,7 @@ import { CalendarDays, Video } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { fmtDate } from '../../utils/helpers';
 import { canJoin, canModify, countdown, meetingStatus } from '../../utils/meetings';
-import { ActionMenu, Avatar, ButtonLink } from './bits';
+import { ActionMenu, Avatar, ButtonLink, JoinMeetingButton } from './bits';
 
 const TONES = { Upcoming: 'bg-navy-50 text-navy-700', Ongoing: 'bg-emerald-100 text-emerald-800', Completed: 'bg-slate-100 text-slate-600', Cancelled: 'bg-red-100 text-red-700' };
 
@@ -28,7 +28,7 @@ export default function MeetingCard({ meeting: m, onEdit, onCancel }) {
         </span>
       </div>
       <div className="mt-auto flex gap-2 pt-1">
-        {canJoin(m) && <ButtonLink to={`${base}/room`}><Video size={16} /> Join meeting</ButtonLink>}
+        {canJoin(m) && <JoinMeetingButton meeting={m}><Video size={16} /> Join meeting</JoinMeetingButton>}
         <ButtonLink to={base} secondary>View details</ButtonLink>
       </div>
     </article>
