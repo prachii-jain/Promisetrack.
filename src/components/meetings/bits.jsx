@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { MoreVertical } from 'lucide-react';
-import { Link } from 'react-router-dom';
-import { inviteLink, openMeetingTab } from '../../config/jitsi';
+import { Link, useNavigate } from 'react-router-dom';
+import { meetingRoomPath } from '../../config/livekit';
 import { useApp } from '../../context/AppContext';
 import { useToast } from '../../context/ToastContext';
 import { canJoin } from '../../utils/meetings';
@@ -18,15 +18,11 @@ export const ButtonLink = ({ to, secondary, children }) => (
 );
 
 export function JoinMeetingButton({ meeting, children = 'Join meeting' }) {
-  const toast = useToast();
-  if (!meeting || !canJoin(meeting)) return null;
-  const handleJoin = () => {
-    openMeetingTab(meeting, () => {
-      toast('Pop-up blocked. Please allow pop-ups for this site or copy the invite link to open it in a new tab.', 'error');
-    });
-  };
+  const { user } = useApp();
+  const navigate = useNavigate();
+  if (!meeting || !user || !canJoin(meeting)) return null;
   return (
-    <Button onClick={handleJoin} data-meeting-url={inviteLink(meeting)}>
+    <Button onClick={() => navigate(meetingRoomPath(user.role, meeting))}>
       {children}
     </Button>
   );

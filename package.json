@@ -12,8 +12,9 @@
     "node": ">=20.19"
   },
   "dependencies": {
-    "@jitsi/react-sdk": "^1.4.4",
+    "@livekit/components-react": "2.9.26",
     "@supabase/supabase-js": "2.121.0",
+    "livekit-client": "2.26.3",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

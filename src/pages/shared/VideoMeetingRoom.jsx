@@ -1,20 +1,471 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  LiveKitRoom,
+  RoomAudioRenderer,
+  StartAudio,
+  VideoTrack,
+  useConnectionState,
+  useLocalParticipant,
+  useParticipants,
+  useRoomContext,
+  useTracks,
+} from '@livekit/components-react';
+import { ConnectionState, Track } from 'livekit-client';
+import {
+  AlertTriangle,
+  Copy,
+  Loader2,
+  Mic,
+  MicOff,
+  Monitor,
+  MonitorOff,
+  PhoneOff,
+  Users,
+  Video,
+  VideoOff,
+  Volume2,
+} from 'lucide-react';
+import { Button, Logo } from '../../components/ui';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Button, PageHeader } from '../../components/ui';
-import { ButtonLink, JoinMeetingButton } from '../../components/meetings/bits';
-import { inviteLink } from '../../config/jitsi';
+import { inviteLink, roomName as getRoomName } from '../../config/livekit';
 import { useApp } from '../../context/AppContext';
 import { useToast } from '../../context/ToastContext';
+import { requestLiveKitToken } from '../../services/api';
 import { canJoin } from '../../utils/meetings';
+
+function initialsOf(name) {
+  return String(name || '?')
+    .trim()
+    .split(/\s+/)
+    .map((w) => w[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase() || '?';
+}
+
+function parseRole(metadata) {
+  if (!metadata) return '';
+  try {
+    const parsed = JSON.parse(metadata);
+    return typeof parsed?.role === 'string' ? parsed.role : '';
+  } catch {
+    return '';
+  }
+}
+
+function formatDeviceError(failure, kind) {
+  const label = kind === 'audioinput'
+    ? 'microphone'
+    : kind === 'videoinput'
+      ? 'camera'
+      : 'camera or microphone';
+  if (failure === 'PermissionDenied') {
+    return `Permission to use your ${label} was denied. Allow access in your browser settings to enable it.`;
+  }
+  if (failure === 'NotFound') {
+    return `No ${label} device was detected on this device.`;
+  }
+  if (failure === 'DeviceInUse') {
+    return `Your ${label} is currently being used by another application.`;
+  }
+  return `Unable to access your ${label}. Check your browser permissions and device settings.`;
+}
+
+function gridColsClass(count) {
+  if (count <= 1) return 'grid-cols-1 max-w-4xl';
+  if (count === 2) return 'grid-cols-1 md:grid-cols-2 max-w-6xl';
+  if (count <= 4) return 'grid-cols-1 sm:grid-cols-2 max-w-6xl';
+  if (count <= 6) return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 max-w-7xl';
+  return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 max-w-7xl';
+}
+
+function ParticipantTile({ trackRef, isScreenShare = false, compact = false }) {
+  const participant = trackRef.participant;
+  const displayName = participant.name || participant.identity || 'Participant';
+  const role = parseRole(participant.metadata);
+  const isLocal = participant.isLocal;
+  const isSpeaking = participant.isSpeaking && !isScreenShare;
+  const hasVideo = Boolean(
+    trackRef.publication
+    && !trackRef.publication.isMuted
+    && trackRef.publication.track,
+  );
+  const micEnabled = participant.isMicrophoneEnabled;
+
+  return (
+    <div
+      className={`relative flex w-full overflow-hidden rounded-2xl border bg-navy-800 shadow-sm transition ${
+        isSpeaking ? 'border-emerald-400 ring-2 ring-emerald-400/40' : 'border-white/10'
+      } ${compact ? 'aspect-video min-w-44 shrink-0 sm:min-w-52' : isScreenShare ? 'h-full min-h-[240px]' : 'aspect-video min-h-[160px]'}`}
+    >
+      {hasVideo ? (
+        <VideoTrack
+          trackRef={trackRef}
+          className={`h-full w-full ${isScreenShare ? 'bg-slate-950 object-contain' : 'object-cover'} ${
+            isLocal && !isScreenShare ? '-scale-x-100' : ''
+          }`}
+        />
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-navy-800 to-navy-900 p-4">
+          <span
+            className={`flex items-center justify-center rounded-full bg-navy-600 font-bold text-white shadow-inner ring-2 ring-white/15 ${
+              compact ? 'size-10 text-sm' : 'size-16 text-xl sm:size-20 sm:text-2xl'
+            }`}
+          >
+            {initialsOf(displayName)}
+          </span>
+          {!compact && <span className="truncate text-xs text-slate-300">Camera off</span>}
+        </div>
+      )}
+
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-navy-900/90 via-navy-900/40 to-transparent px-3 py-2">
+        <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-white">
+          <span className="truncate">
+            {isScreenShare ? `${displayName} · Screen` : `${displayName}${isLocal ? ' (You)' : ''}`}
+          </span>
+          {!isScreenShare && role && (
+            <span className="hidden rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold capitalize text-sky-200 sm:inline">
+              {role}
+            </span>
+          )}
+        </span>
+        {!isScreenShare && (
+          <span
+            aria-label={micEnabled ? 'Microphone on' : 'Microphone muted'}
+            className={`flex size-6 shrink-0 items-center justify-center rounded-full ${
+              micEnabled ? 'bg-emerald-500/80 text-white' : 'bg-red-600/90 text-white'
+            }`}
+          >
+            {micEnabled ? <Mic size={12} /> : <MicOff size={12} />}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ConnectionBadge({ state }) {
+  const styles = {
+    [ConnectionState.Connected]: ['bg-emerald-500/20 text-emerald-200', 'bg-emerald-400', 'Connected'],
+    [ConnectionState.Connecting]: ['bg-amber-500/20 text-amber-200', 'bg-amber-400 animate-pulse', 'Connecting'],
+    [ConnectionState.Reconnecting]: ['bg-amber-500/20 text-amber-200', 'bg-amber-400 animate-pulse', 'Reconnecting'],
+    [ConnectionState.Disconnected]: ['bg-red-500/20 text-red-200', 'bg-red-400', 'Disconnected'],
+  };
+  const [wrap, dot, label] = styles[state] ?? ['bg-white/10 text-slate-200', 'bg-slate-400', 'Connecting'];
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${wrap}`}>
+      <span className={`size-2 rounded-full ${dot}`} />
+      {label}
+    </span>
+  );
+}
+
+function ActiveMeetingUI({ meeting, onLeave, onCopyLink, deviceError, onClearDeviceError, onDeviceError }) {
+  const room = useRoomContext();
+  const connectionState = useConnectionState();
+  const participants = useParticipants();
+  const {
+    localParticipant,
+    isMicrophoneEnabled,
+    isCameraEnabled,
+    isScreenShareEnabled,
+  } = useLocalParticipant();
+
+  const [toggling, setToggling] = useState({ mic: false, cam: false, screen: false });
+  const canScreenShare = useMemo(
+    () => typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia),
+    [],
+  );
+
+  const screenTracks = useTracks(
+    [{ source: Track.Source.ScreenShare, withPlaceholder: false }],
+    { onlySubscribed: false },
+  );
+  const cameraTracks = useTracks(
+    [{ source: Track.Source.Camera, withPlaceholder: true }],
+    { onlySubscribed: false },
+  );
+
+  const activeScreenShare = screenTracks[0] ?? null;
+
+  const toggleMic = useCallback(async () => {
+    setToggling((s) => ({ ...s, mic: true }));
+    onClearDeviceError();
+    try {
+      await localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled);
+    } catch (err) {
+      onDeviceError(err?.name === 'NotAllowedError'
+        ? formatDeviceError('PermissionDenied', 'audioinput')
+        : err?.message || 'Could not toggle microphone.');
+    } finally {
+      setToggling((s) => ({ ...s, mic: false }));
+    }
+  }, [localParticipant, isMicrophoneEnabled, onClearDeviceError, onDeviceError]);
+
+  const toggleCamera = useCallback(async () => {
+    setToggling((s) => ({ ...s, cam: true }));
+    onClearDeviceError();
+    try {
+      await localParticipant.setCameraEnabled(!isCameraEnabled);
+    } catch (err) {
+      onDeviceError(err?.name === 'NotAllowedError'
+        ? formatDeviceError('PermissionDenied', 'videoinput')
+        : err?.message || 'Could not toggle camera.');
+    } finally {
+      setToggling((s) => ({ ...s, cam: false }));
+    }
+  }, [localParticipant, isCameraEnabled, onClearDeviceError, onDeviceError]);
+
+  const toggleScreenShare = useCallback(async () => {
+    setToggling((s) => ({ ...s, screen: true }));
+    onClearDeviceError();
+    try {
+      await localParticipant.setScreenShareEnabled(!isScreenShareEnabled);
+    } catch (err) {
+      // User cancelling the browser's share picker is expected and shouldn't show an error.
+      if (err?.name !== 'NotAllowedError' && err?.name !== 'AbortError') {
+        onDeviceError(err?.message || 'Could not toggle screen sharing.');
+      } else if (err?.name === 'NotAllowedError') {
+        onDeviceError('Screen sharing permission was cancelled or denied.');
+      }
+    } finally {
+      setToggling((s) => ({ ...s, screen: false }));
+    }
+  }, [localParticipant, isScreenShareEnabled, onClearDeviceError, onDeviceError]);
+
+  const handleLeave = useCallback(() => {
+    room.disconnect().catch(() => {});
+    onLeave();
+  }, [room, onLeave]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Header */}
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-navy-900 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="hidden sm:block"><Logo light /></div>
+          <div className="min-w-0 border-white/15 sm:border-l sm:pl-3">
+            <h1 className="truncate text-sm font-bold text-white sm:text-base">{meeting.title}</h1>
+            <p className="truncate text-xs text-slate-300">Room: {getRoomName(meeting)}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <ConnectionBadge state={connectionState} />
+          <span
+            className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold text-white"
+            aria-label={`${participants.length} participant${participants.length === 1 ? '' : 's'}`}
+          >
+            <Users size={13} />
+            {participants.length}
+          </span>
+          <button
+            type="button"
+            onClick={onCopyLink}
+            title="Copy meeting link"
+            aria-label="Copy meeting link"
+            className="hidden items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/10 sm:inline-flex"
+          >
+            <Copy size={14} /> Copy link
+          </button>
+        </div>
+      </header>
+
+      {/* Banners */}
+      <div className="px-4 pt-2 empty:hidden">
+        <StartAudio
+          label="Click to enable meeting audio"
+          className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg bg-navy-600 px-4 py-2 text-xs font-semibold text-white hover:bg-navy-500"
+        />
+        {deviceError && (
+          <div
+            role="alert"
+            className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs text-amber-100"
+          >
+            <span className="flex items-center gap-2">
+              <AlertTriangle size={14} className="shrink-0" />
+              {deviceError}
+            </span>
+            <button type="button" onClick={onClearDeviceError} className="shrink-0 underline">
+              Dismiss
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Stage / Participant Grid */}
+      <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4">
+        {connectionState === ConnectionState.Connecting || connectionState === ConnectionState.Disconnected ? (
+          <div className="m-auto flex flex-col items-center gap-3 text-slate-200">
+            <Loader2 size={32} className="animate-spin text-sky-300" />
+            <p className="text-sm font-medium">Connecting to meeting…</p>
+          </div>
+        ) : activeScreenShare ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+            <div className="min-h-[260px] flex-1">
+              <ParticipantTile trackRef={activeScreenShare} isScreenShare />
+            </div>
+            <div className="flex gap-2 overflow-x-auto pb-1 lg:w-60 lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden lg:pb-0">
+              {cameraTracks.map((trackRef) => (
+                <ParticipantTile
+                  key={trackRef.publication?.trackSid ?? `${trackRef.participant.identity}-${trackRef.source}`}
+                  trackRef={trackRef}
+                  compact
+                />
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className={`mx-auto my-auto grid w-full gap-3 ${gridColsClass(cameraTracks.length)}`}>
+            {cameraTracks.map((trackRef) => (
+              <ParticipantTile
+                key={trackRef.publication?.trackSid ?? `${trackRef.participant.identity}-${trackRef.source}`}
+                trackRef={trackRef}
+              />
+            ))}
+          </div>
+        )}
+      </main>
+
+      {/* Bottom Controls */}
+      <footer className="flex flex-wrap items-center justify-center gap-2 border-t border-white/10 bg-navy-900 px-4 py-3 sm:gap-3">
+        <button
+          type="button"
+          onClick={toggleMic}
+          disabled={toggling.mic}
+          aria-pressed={!isMicrophoneEnabled}
+          aria-label={isMicrophoneEnabled ? 'Mute microphone' : 'Unmute microphone'}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+            isMicrophoneEnabled
+              ? 'bg-white/10 text-white hover:bg-white/20'
+              : 'bg-red-600 text-white hover:bg-red-700'
+          }`}
+        >
+          {isMicrophoneEnabled ? <Mic size={18} /> : <MicOff size={18} />}
+          <span className="hidden sm:inline">{isMicrophoneEnabled ? 'Mute' : 'Unmute'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleCamera}
+          disabled={toggling.cam}
+          aria-pressed={!isCameraEnabled}
+          aria-label={isCameraEnabled ? 'Turn camera off' : 'Turn camera on'}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+            isCameraEnabled
+              ? 'bg-white/10 text-white hover:bg-white/20'
+              : 'bg-red-600 text-white hover:bg-red-700'
+          }`}
+        >
+          {isCameraEnabled ? <Video size={18} /> : <VideoOff size={18} />}
+          <span className="hidden sm:inline">{isCameraEnabled ? 'Stop video' : 'Start video'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleScreenShare}
+          disabled={toggling.screen || !canScreenShare}
+          aria-pressed={isScreenShareEnabled}
+          aria-label={isScreenShareEnabled ? 'Stop sharing screen' : 'Share screen'}
+          title={canScreenShare ? (isScreenShareEnabled ? 'Stop sharing' : 'Share screen') : 'Screen sharing is not supported in this browser'}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+            isScreenShareEnabled
+              ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+              : 'bg-white/10 text-white hover:bg-white/20'
+          }`}
+        >
+          {isScreenShareEnabled ? <MonitorOff size={18} /> : <Monitor size={18} />}
+          <span className="hidden sm:inline">{isScreenShareEnabled ? 'Stop sharing' : 'Share screen'}</span>
+        </button>
+
+        <span className="hidden items-center gap-1 px-1 text-xs text-slate-400 md:inline-flex">
+          <Volume2 size={14} /> LiveKit
+        </span>
+
+        <Button variant="danger" onClick={handleLeave} className="!rounded-xl !px-5 !py-2.5">
+          <PhoneOff size={18} /> Leave meeting
+        </Button>
+      </footer>
+
+      <RoomAudioRenderer />
+    </div>
+  );
+}
 
 export default function VideoMeetingRoom() {
   const { meetingId } = useParams();
   const { user, scope } = useApp();
   const navigate = useNavigate();
   const toast = useToast();
-  const m = scope.meetings.find((x) => x.id === meetingId);
-  const back = () => navigate(`/${user.role}/meetings`);
 
-  if (!m || !canJoin(m)) {
+  const m = scope.meetings.find((x) => x.id === meetingId);
+  const [allowed] = useState(() => Boolean(m && canJoin(m)));
+  const [stage, setStage] = useState('prejoin'); // prejoin | loading | live | error
+  const [camEnabled, setCamEnabled] = useState(true);
+  const [micEnabled, setMicEnabled] = useState(true);
+  const [conn, setConn] = useState(null); // { token, url, roomName }
+  const [errorMsg, setErrorMsg] = useState('');
+  const [deviceError, setDeviceError] = useState('');
+  const leavingRef = useRef(false);
+
+  const back = useCallback(() => {
+    leavingRef.current = true;
+    navigate(`/${user.role}/meetings`);
+  }, [navigate, user.role]);
+
+  useEffect(() => () => {
+    leavingRef.current = true;
+  }, []);
+
+  const copyLink = useCallback(() => {
+    if (!m) return;
+    navigator.clipboard.writeText(inviteLink(m)).then(
+      () => toast('Meeting link copied'),
+      () => toast('Select the link and copy it', 'error'),
+    );
+  }, [m, toast]);
+
+  const join = useCallback(async () => {
+    if (!m) return;
+    if (!navigator.onLine) {
+      setErrorMsg('You appear to be offline. Check your internet connection and try again.');
+      setStage('error');
+      return;
+    }
+    leavingRef.current = false;
+    setErrorMsg('');
+    setDeviceError('');
+    setStage('loading');
+    try {
+      const data = await requestLiveKitToken(m.id);
+      setConn(data);
+      setStage('live');
+    } catch (err) {
+      setErrorMsg(err?.message || 'Unable to join the meeting right now.');
+      setStage('error');
+    }
+  }, [m]);
+
+  const handleRoomError = useCallback((err) => {
+    setErrorMsg(err?.message || 'Connection to the video server failed. Please try again.');
+    setConn(null);
+    setStage('error');
+  }, []);
+
+  const handleDisconnected = useCallback(() => {
+    if (leavingRef.current) return;
+    setConn(null);
+    setErrorMsg('You were disconnected from the meeting.');
+    setStage('error');
+  }, []);
+
+  const handleMediaFailure = useCallback((failure, kind) => {
+    const msg = formatDeviceError(failure, kind);
+    setDeviceError(msg);
+    toast(msg, 'error');
+  }, [toast]);
+
+  if (!m || !allowed) {
     return (
       <div className="card">
         <p className="mb-3">You can join only an ongoing meeting you have access to.</p>
@@ -23,28 +474,107 @@ export default function VideoMeetingRoom() {
     );
   }
 
-  const url = inviteLink(m);
-  const copy = () => navigator.clipboard.writeText(url).then(
-    () => toast('Link copied'),
-    () => toast('Select the link and copy it', 'error'),
-  );
-
   return (
-    <>
-      <PageHeader title={m.title} subtitle="Meetings open in a new browser tab">
-        <ButtonLink to={`/${user.role}/meetings/${m.id}`} secondary>View details</ButtonLink>
-        <Button variant="secondary" onClick={back}>Back to meetings</Button>
-      </PageHeader>
-      <div className="card max-w-xl space-y-3 text-sm">
-        <p className="text-slate-600">
-          Click below to open this Jitsi meeting in a new browser tab. This PromiseTrack tab will stay open.
-        </p>
-        <input className="input" readOnly aria-label="Invitation link" value={url} />
-        <div className="flex flex-wrap gap-2">
-          <JoinMeetingButton meeting={m} />
-          <Button variant="secondary" onClick={copy}>Copy link</Button>
-        </div>
-      </div>
-    </>
+    <div className="fixed inset-0 z-50 flex flex-col bg-navy-900 text-white">
+      {stage === 'live' && conn ? (
+        <LiveKitRoom
+          token={conn.token}
+          serverUrl={conn.url}
+          connect
+          audio={micEnabled}
+          video={camEnabled}
+          options={{
+            adaptiveStream: true,
+            dynacast: true,
+          }}
+          onError={handleRoomError}
+          onDisconnected={handleDisconnected}
+          onMediaDeviceFailure={handleMediaFailure}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <ActiveMeetingUI
+            meeting={m}
+            onLeave={back}
+            onCopyLink={copyLink}
+            deviceError={deviceError}
+            onClearDeviceError={() => setDeviceError('')}
+            onDeviceError={setDeviceError}
+          />
+        </LiveKitRoom>
+      ) : (
+        <>
+          <header className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="hidden sm:block"><Logo light /></div>
+              <h1 className="truncate font-bold">{m.title}</h1>
+            </div>
+            <Button variant="secondary" onClick={back} className="!border-white/20 !bg-white/10 !text-white hover:!bg-white/20">
+              Back to meetings
+            </Button>
+          </header>
+
+          <main className="m-auto w-full max-w-md space-y-4 p-4">
+            <div className="rounded-2xl border border-white/10 bg-navy-800 p-6 shadow-xl">
+              <p className="text-xs font-semibold uppercase tracking-wider text-sky-300">Ready to join</p>
+              <h2 className="mt-1 text-xl font-bold text-white">{m.title}</h2>
+              <p className="mt-1 text-xs text-slate-300">Joining as {user.name} · Room {getRoomName(m)}</p>
+
+              {stage === 'error' && errorMsg && (
+                <p role="alert" className="mt-4 flex items-start gap-2 rounded-lg border border-red-400/40 bg-red-600/20 p-3 text-sm text-red-100">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+                  <span>{errorMsg}</span>
+                </p>
+              )}
+
+              <div className="mt-5 flex justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setMicEnabled((v) => !v)}
+                  aria-pressed={!micEnabled}
+                  className={`flex flex-1 flex-col items-center gap-1.5 rounded-xl border p-3 text-xs font-semibold transition ${
+                    micEnabled
+                      ? 'border-white/15 bg-white/10 text-white hover:bg-white/15'
+                      : 'border-red-500/60 bg-red-600/20 text-red-100'
+                  }`}
+                >
+                  {micEnabled ? <Mic size={20} /> : <MicOff size={20} />}
+                  {micEnabled ? 'Mic on' : 'Mic muted'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCamEnabled((v) => !v)}
+                  aria-pressed={!camEnabled}
+                  className={`flex flex-1 flex-col items-center gap-1.5 rounded-xl border p-3 text-xs font-semibold transition ${
+                    camEnabled
+                      ? 'border-white/15 bg-white/10 text-white hover:bg-white/15'
+                      : 'border-red-500/60 bg-red-600/20 text-red-100'
+                  }`}
+                >
+                  {camEnabled ? <Video size={20} /> : <VideoOff size={20} />}
+                  {camEnabled ? 'Camera on' : 'Camera off'}
+                </button>
+              </div>
+
+              <div className="mt-5 space-y-2">
+                <Button className="w-full" disabled={stage === 'loading'} onClick={join}>
+                  {stage === 'loading' ? (
+                    <>
+                      <Loader2 size={16} className="animate-spin" /> Joining meeting…
+                    </>
+                  ) : stage === 'error' ? 'Try again' : 'Join call'}
+                </Button>
+                <button
+                  type="button"
+                  onClick={copyLink}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10"
+                >
+                  <Copy size={15} /> Copy invite link
+                </button>
+              </div>
+            </div>
+          </main>
+        </>
+      )}
+    </div>
   );
 }

@@ -445,3 +445,27 @@ export async function markAllNotificationsReadRpc() {
   const { error } = await supabase.rpc('mark_all_notifications_read');
   must(error, 'Could not mark notifications read');
 }
+
+export async function requestLiveKitToken(meetingId) {
+  const { data, error } = await supabase.functions.invoke('livekit-token', {
+    body: { meetingId },
+  });
+  if (error) {
+    let message = error.message || 'Could not authorize meeting connection.';
+    try {
+      const ctx = error.context;
+      if (ctx && typeof ctx.json === 'function') {
+        const parsed = await ctx.json();
+        if (parsed?.error) message = parsed.error;
+      }
+    } catch {
+      // keep default error message
+    }
+    throw new Error(message);
+  }
+  if (data?.error) throw new Error(data.error);
+  if (!data?.token || !data?.url) {
+    throw new Error('Meeting server returned an incomplete connection response.');
+  }
+  return data;
+}

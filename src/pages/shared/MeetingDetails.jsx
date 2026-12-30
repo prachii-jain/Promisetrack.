@@ -4,7 +4,7 @@ import CommitmentForm from '../../components/CommitmentForm';
 import ScheduleMeetingModal from '../../components/meetings/ScheduleMeetingModal';
 import { ButtonLink, CancelDialog, JoinMeetingButton } from '../../components/meetings/bits';
 import { Button, Empty, Modal, PageHeader } from '../../components/ui';
-import { inviteLink } from '../../config/jitsi';
+import { inviteLink } from '../../config/livekit';
 import { useApp } from '../../context/AppContext';
 import { useToast } from '../../context/ToastContext';
 import { fmtDate } from '../../utils/helpers';

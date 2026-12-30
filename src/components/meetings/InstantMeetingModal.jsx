@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { inviteLink } from '../../config/jitsi';
+import { inviteLink } from '../../config/livekit';
 import { useApp } from '../../context/AppContext';
 import { useToast } from '../../context/ToastContext';
 import { isoDate, uid } from '../../utils/helpers';

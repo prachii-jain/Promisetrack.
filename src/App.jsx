@@ -1,5 +1,5 @@
 import { lazy, useEffect } from 'react';
-import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import DashboardLayout from './components/DashboardLayout';
 import { useApp } from './context/AppContext';
 import { AcceptInvite, ForgotPassword, Login, Register, ResetPassword } from './pages/auth/AuthPages';
@@ -68,6 +68,14 @@ function Guard({ role }) {
   return <DashboardLayout />;
 }
 
+function MeetingRoomRedirect() {
+  const { meetingId } = useParams();
+  const { user, authLoading, dataLoading } = useApp();
+  if (authLoading || (dataLoading && !user)) return <FullScreenLoader />;
+  if (!user) return <Navigate to="/login" replace />;
+  return <Navigate to={`/${user.role}/meetings/${meetingId}/room`} replace />;
+}
+
 const NotFound = () => (
   <div className="flex min-h-screen flex-col items-center justify-center gap-3">
     <h1 className="text-4xl font-bold text-navy-900">404</h1>
@@ -90,6 +98,7 @@ export default function App() {
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/accept-invite" element={<AcceptInvite />} />
       <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/meetings/:meetingId/room" element={<MeetingRoomRedirect />} />
       {Object.entries(ROUTES).map(([role, pages]) => (
         <Route key={role} path={`/${role}`} element={<Guard role={role} />}>
           <Route index element={<Overview />} />
