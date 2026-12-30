@@ -11,17 +11,22 @@ import { isoDate } from '../../utils/helpers';
 import { canCreate, filterMeetings, meetingStatus, STATUS_FILTERS } from '../../utils/meetings';
 
 const TABS = ['All', 'Upcoming', 'Ongoing', 'Completed'];
-const START = { status: 'All', date: '', q: '' };
+const createEmptyFilters = () => ({ status: 'All', date: '', q: '' });
 
 export default function Meetings() {
   const { user, scope, nameOf } = useApp();
-  const [filters, setFilters] = useState(START);
+  const [filters, setFilters] = useState(createEmptyFilters);
+  const [resetKey, setResetKey] = useState(0);
   const [view, setView] = useState('list');
   const [modal, setModal] = useState(null);
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 15000); return () => clearInterval(t); }, []);
 
   const set = (change) => setFilters((f) => ({ ...f, ...change }));
+  const clearFilters = () => {
+    setFilters(createEmptyFilters());
+    setResetKey((k) => k + 1);
+  };
   const close = () => setModal(null);
   const all = scope.meetings;
   const rows = filterMeetings(all, filters, nameOf).sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`));
@@ -48,7 +53,7 @@ export default function Meetings() {
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {stats.map(([label, value, icon, change]) => (
-          <button key={label} type="button" className="rounded-2xl text-left transition hover:shadow-md" onClick={() => { setFilters({ ...START, ...change }); setView('list'); }}>
+          <button key={label} type="button" className="rounded-2xl text-left transition hover:shadow-md" onClick={() => { setFilters({ ...createEmptyFilters(), ...change }); setView('list'); }}>
             <StatCard label={label} value={value} icon={icon} />
           </button>
         ))}
@@ -64,9 +69,9 @@ export default function Meetings() {
 
       <div className="mb-4 flex flex-wrap gap-2">
         <SearchBar value={filters.q} onChange={(q) => set({ q })} placeholder="Search by title or organiser" />
-        <input type="date" aria-label="Filter by date" className="input !w-auto" value={filters.date} onChange={(e) => set({ date: e.target.value })} />
+        <input key={`date-${resetKey}`} type="date" aria-label="Filter by date" className="input !w-auto" value={filters.date} onChange={(e) => set({ date: e.target.value })} />
         <Select label="Status" value={filters.status} onChange={(status) => set({ status })} options={STATUS_FILTERS} />
-        <Button variant="secondary" onClick={() => setFilters(START)}>Clear</Button>
+        <Button variant="secondary" onClick={clearFilters}>Clear</Button>
         <Button variant="secondary" onClick={() => setView(view === 'list' ? 'calendar' : 'list')}>
           {view === 'list' ? <><CalendarDays size={16} /> Calendar view</> : <><List size={16} /> List view</>}
         </Button>
