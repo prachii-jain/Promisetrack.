@@ -10,13 +10,17 @@ import {
   useRoomContext,
   useTracks,
 } from '@livekit/components-react';
-import { ConnectionState, Track } from 'livekit-client';
+import { ConnectionState, RoomEvent, Track } from 'livekit-client';
 import {
   AlertTriangle,
   Copy,
+  Eye,
+  EyeOff,
   Loader2,
+  Maximize2,
   Mic,
   MicOff,
+  Minimize2,
   Monitor,
   MonitorOff,
   PhoneOff,
@@ -161,7 +165,11 @@ function ConnectionBadge({ state }) {
   );
 }
 
-function ActiveMeetingUI({ meeting, onLeave, onCopyLink, deviceError, onClearDeviceError, onDeviceError }) {
+function shareKeyOf(trackRef) {
+  return trackRef.publication?.trackSid ?? `${trackRef.participant.identity}-${trackRef.source}`;
+}
+
+function ActiveMeetingUI({ meeting, onLeave, onCopyLink, onNotify, deviceError, onClearDeviceError, onDeviceError }) {
   const room = useRoomContext();
   const connectionState = useConnectionState();
   const participants = useParticipants();
@@ -173,8 +181,18 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, deviceError, onClearDev
   } = useLocalParticipant();
 
   const [toggling, setToggling] = useState({ mic: false, cam: false, screen: false });
+  const [selectedShareKey, setSelectedShareKey] = useState(null);
+  const [hideSelfPreview, setHideSelfPreview] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const stageRef = useRef(null);
+  const unmountingRef = useRef(false);
+
   const canScreenShare = useMemo(
-    () => typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia),
+    () => typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function',
+    [],
+  );
+  const canFullscreen = useMemo(
+    () => typeof document !== 'undefined' && Boolean(document.fullscreenEnabled),
     [],
   );
 
@@ -187,7 +205,73 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, deviceError, onClearDev
     { onlySubscribed: false },
   );
 
-  const activeScreenShare = screenTracks[0] ?? null;
+  const activeScreenShare = useMemo(() => {
+    if (!screenTracks.length) return null;
+    if (selectedShareKey) {
+      const match = screenTracks.find((t) => shareKeyOf(t) === selectedShareKey);
+      if (match) return match;
+    }
+    return screenTracks.find((t) => !t.participant.isLocal) ?? screenTracks[0];
+  }, [screenTracks, selectedShareKey]);
+
+  const isViewingOwnShare = Boolean(activeScreenShare?.participant?.isLocal);
+
+  useEffect(() => {
+    unmountingRef.current = false;
+    return () => {
+      unmountingRef.current = true;
+    };
+  }, []);
+
+  // Keep local fullscreen button synced with native Escape / browser fullscreen exit.
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(stageRef.current && document.fullscreenElement === stageRef.current));
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  // Synchronize UI state when the user clicks the browser's native "Stop sharing" button.
+  useEffect(() => {
+    if (!room) return undefined;
+    const onLocalTrackUnpublished = (publication) => {
+      if (publication?.source !== Track.Source.ScreenShare) return;
+      setHideSelfPreview(false);
+      setSelectedShareKey((prev) => (prev && prev === publication.trackSid ? null : prev));
+      if (typeof document !== 'undefined' && stageRef.current && document.fullscreenElement === stageRef.current) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+      if (!unmountingRef.current) {
+        onNotify?.('Screen sharing stopped');
+      }
+    };
+    room.on(RoomEvent.LocalTrackUnpublished, onLocalTrackUnpublished);
+    return () => {
+      room.off(RoomEvent.LocalTrackUnpublished, onLocalTrackUnpublished);
+    };
+  }, [room, onNotify]);
+
+  // Exit fullscreen gracefully if all screen shares end while fullscreen is active.
+  useEffect(() => {
+    if (!activeScreenShare && typeof document !== 'undefined' && stageRef.current && document.fullscreenElement === stageRef.current) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }, [activeScreenShare]);
+
+  const toggleFullscreen = useCallback(async () => {
+    if (!canFullscreen || !stageRef.current) return;
+    try {
+      if (document.fullscreenElement === stageRef.current) {
+        await document.exitFullscreen();
+      } else {
+        await stageRef.current.requestFullscreen();
+      }
+    } catch {
+      onDeviceError('Unable to toggle fullscreen mode in this browser.');
+    }
+  }, [canFullscreen, onDeviceError]);
 
   const toggleMic = useCallback(async () => {
     setToggling((s) => ({ ...s, mic: true }));
@@ -218,23 +302,51 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, deviceError, onClearDev
   }, [localParticipant, isCameraEnabled, onClearDeviceError, onDeviceError]);
 
   const toggleScreenShare = useCallback(async () => {
+    if (!canScreenShare) {
+      onDeviceError('Screen sharing is not supported in this browser. Try a desktop browser such as Chrome, Edge, or Firefox.');
+      return;
+    }
     setToggling((s) => ({ ...s, screen: true }));
     onClearDeviceError();
     try {
-      await localParticipant.setScreenShareEnabled(!isScreenShareEnabled);
+      if (isScreenShareEnabled) {
+        await localParticipant.setScreenShareEnabled(false);
+        return;
+      }
+      try {
+        await localParticipant.setScreenShareEnabled(true, {
+          audio: true,
+          selfBrowserSurface: 'exclude',
+        });
+      } catch (firstErr) {
+        // Retry with minimal options only when browser rejects audio/surface capture options.
+        if (firstErr?.name === 'TypeError' || firstErr?.name === 'OverconstrainedError') {
+          await localParticipant.setScreenShareEnabled(true);
+        } else {
+          throw firstErr;
+        }
+      }
+      setHideSelfPreview(false);
+      onNotify?.('Screen sharing started');
     } catch (err) {
-      // User cancelling the browser's share picker is expected and shouldn't show an error.
-      if (err?.name !== 'NotAllowedError' && err?.name !== 'AbortError') {
-        onDeviceError(err?.message || 'Could not toggle screen sharing.');
+      if (err?.name === 'AbortError') {
+        // User dismissed the browser's share picker cleanly — no error banner needed.
       } else if (err?.name === 'NotAllowedError') {
-        onDeviceError('Screen sharing permission was cancelled or denied.');
+        onDeviceError('Screen sharing was cancelled or permission was denied. Allow screen recording permission in your browser settings and try again.');
+      } else if (err?.name === 'NotSupportedError') {
+        onDeviceError('Screen sharing is not supported in this browser.');
+      } else if (err?.name === 'InvalidStateError') {
+        onDeviceError('Screen sharing is not available right now. Please try again.');
+      } else {
+        onDeviceError(err?.message || 'Could not toggle screen sharing.');
       }
     } finally {
       setToggling((s) => ({ ...s, screen: false }));
     }
-  }, [localParticipant, isScreenShareEnabled, onClearDeviceError, onDeviceError]);
+  }, [canScreenShare, localParticipant, isScreenShareEnabled, onClearDeviceError, onDeviceError, onNotify]);
 
   const handleLeave = useCallback(() => {
+    unmountingRef.current = true;
     room.disconnect().catch(() => {});
     onLeave();
   }, [room, onLeave]);
@@ -277,6 +389,33 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, deviceError, onClearDev
           label="Click to enable meeting audio"
           className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg bg-navy-600 px-4 py-2 text-xs font-semibold text-white hover:bg-navy-500"
         />
+        {isScreenShareEnabled && (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-400/40 bg-emerald-600/20 px-3 py-2 text-xs text-emerald-100">
+            <span className="flex items-center gap-2 font-semibold">
+              <span className="size-2 animate-pulse rounded-full bg-emerald-400" />
+              You are sharing your screen
+            </span>
+            <div className="flex items-center gap-2">
+              {isViewingOwnShare && (
+                <button
+                  type="button"
+                  onClick={() => setHideSelfPreview((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/10 px-2.5 py-1 font-semibold text-white hover:bg-white/20"
+                >
+                  {hideSelfPreview ? <><Eye size={12} /> Show preview</> : <><EyeOff size={12} /> Hide preview</>}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={toggling.screen}
+                onClick={toggleScreenShare}
+                className="inline-flex items-center gap-1 rounded-md bg-red-600 px-2.5 py-1 font-semibold text-white hover:bg-red-700"
+              >
+                <MonitorOff size={12} /> Stop sharing
+              </button>
+            </div>
+          </div>
+        )}
         {deviceError && (
           <div
             role="alert"
@@ -302,13 +441,89 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, deviceError, onClearDev
           </div>
         ) : activeScreenShare ? (
           <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
-            <div className="min-h-[260px] flex-1">
-              <ParticipantTile trackRef={activeScreenShare} isScreenShare />
+            <div className="flex min-h-[260px] flex-1 flex-col gap-2">
+              {screenTracks.length > 1 && (
+                <div role="tablist" aria-label="Shared screens" className="flex flex-wrap gap-1.5">
+                  {screenTracks.map((trackRef) => {
+                    const key = shareKeyOf(trackRef);
+                    const active = key === shareKeyOf(activeScreenShare);
+                    const label = trackRef.participant.isLocal
+                      ? 'Your screen'
+                      : `${trackRef.participant.name || trackRef.participant.identity}'s screen`;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setSelectedShareKey(key)}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition ${
+                          active
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                        }`}
+                      >
+                        <Monitor size={12} />
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div
+                ref={stageRef}
+                className="relative flex min-h-[240px] flex-1 overflow-hidden rounded-2xl bg-slate-950"
+              >
+                {isViewingOwnShare && hideSelfPreview ? (
+                  <div className="m-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center">
+                    <span className="flex size-14 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-300">
+                      <Monitor size={28} />
+                    </span>
+                    <p className="text-sm font-semibold text-white">Your screen is visible to other participants.</p>
+                    <p className="text-xs text-slate-400">Preview is hidden to avoid mirror clutter.</p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setHideSelfPreview(false)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+                      >
+                        <Eye size={14} /> Show preview
+                      </button>
+                      <button
+                        type="button"
+                        disabled={toggling.screen}
+                        onClick={toggleScreenShare}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+                      >
+                        <MonitorOff size={14} /> Stop sharing
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <ParticipantTile trackRef={activeScreenShare} isScreenShare />
+                    {canFullscreen && (
+                      <button
+                        type="button"
+                        onClick={toggleFullscreen}
+                        aria-label={isFullscreen ? 'Exit fullscreen' : 'View screen share in fullscreen'}
+                        title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                        className="absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-lg bg-navy-900/80 px-2.5 py-1.5 text-xs font-semibold text-white backdrop-blur transition hover:bg-navy-800"
+                      >
+                        {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                        <span className="hidden sm:inline">{isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
+
             <div className="flex gap-2 overflow-x-auto pb-1 lg:w-60 lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden lg:pb-0">
               {cameraTracks.map((trackRef) => (
                 <ParticipantTile
-                  key={trackRef.publication?.trackSid ?? `${trackRef.participant.identity}-${trackRef.source}`}
+                  key={shareKeyOf(trackRef)}
                   trackRef={trackRef}
                   compact
                 />
@@ -319,7 +534,7 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, deviceError, onClearDev
           <div className={`mx-auto my-auto grid w-full gap-3 ${gridColsClass(cameraTracks.length)}`}>
             {cameraTracks.map((trackRef) => (
               <ParticipantTile
-                key={trackRef.publication?.trackSid ?? `${trackRef.participant.identity}-${trackRef.source}`}
+                key={shareKeyOf(trackRef)}
                 trackRef={trackRef}
               />
             ))}
@@ -367,15 +582,26 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, deviceError, onClearDev
           disabled={toggling.screen || !canScreenShare}
           aria-pressed={isScreenShareEnabled}
           aria-label={isScreenShareEnabled ? 'Stop sharing screen' : 'Share screen'}
-          title={canScreenShare ? (isScreenShareEnabled ? 'Stop sharing' : 'Share screen') : 'Screen sharing is not supported in this browser'}
+          title={
+            canScreenShare
+              ? (isScreenShareEnabled ? 'Stop sharing screen' : 'Share screen')
+              : 'Screen sharing is not supported in this browser (use Chrome, Edge, or Firefox on desktop)'
+          }
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
             isScreenShareEnabled
               ? 'bg-emerald-600 text-white hover:bg-emerald-700'
               : 'bg-white/10 text-white hover:bg-white/20'
           }`}
         >
-          {isScreenShareEnabled ? <MonitorOff size={18} /> : <Monitor size={18} />}
+          {toggling.screen ? (
+            <Loader2 size={18} className="animate-spin" />
+          ) : isScreenShareEnabled ? (
+            <MonitorOff size={18} />
+          ) : (
+            <Monitor size={18} />
+          )}
           <span className="hidden sm:inline">{isScreenShareEnabled ? 'Stop sharing' : 'Share screen'}</span>
+          {isScreenShareEnabled && <span className="size-2 animate-pulse rounded-full bg-white" aria-hidden="true" />}
         </button>
 
         <span className="hidden items-center gap-1 px-1 text-xs text-slate-400 md:inline-flex">
@@ -496,6 +722,7 @@ export default function VideoMeetingRoom() {
             meeting={m}
             onLeave={back}
             onCopyLink={copyLink}
+            onNotify={toast}
             deviceError={deviceError}
             onClearDeviceError={() => setDeviceError('')}
             onDeviceError={setDeviceError}
