@@ -16,17 +16,12 @@ const createEmptyFilters = () => ({ status: 'All', date: '', q: '' });
 export default function Meetings() {
   const { user, scope, nameOf } = useApp();
   const [filters, setFilters] = useState(createEmptyFilters);
-  const [resetKey, setResetKey] = useState(0);
   const [view, setView] = useState('list');
   const [modal, setModal] = useState(null);
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 15000); return () => clearInterval(t); }, []);
 
   const set = (change) => setFilters((f) => ({ ...f, ...change }));
-  const clearFilters = () => {
-    setFilters(createEmptyFilters());
-    setResetKey((k) => k + 1);
-  };
   const close = () => setModal(null);
   const all = scope.meetings;
   const rows = filterMeetings(all, filters, nameOf).sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`));
@@ -69,9 +64,8 @@ export default function Meetings() {
 
       <div className="mb-4 flex flex-wrap gap-2">
         <SearchBar value={filters.q} onChange={(q) => set({ q })} placeholder="Search by title or organiser" />
-        <input key={`date-${resetKey}`} type="date" aria-label="Filter by date" className="input !w-auto" value={filters.date} onChange={(e) => set({ date: e.target.value })} />
+        <input type="date" aria-label="Filter by date" className="input !w-auto" value={filters.date} onChange={(e) => set({ date: e.target.value })} />
         <Select label="Status" value={filters.status} onChange={(status) => set({ status })} options={STATUS_FILTERS} />
-        <Button variant="secondary" onClick={clearFilters}>Clear</Button>
         <Button variant="secondary" onClick={() => setView(view === 'list' ? 'calendar' : 'list')}>
           {view === 'list' ? <><CalendarDays size={16} /> Calendar view</> : <><List size={16} /> List view</>}
         </Button>
@@ -81,7 +75,7 @@ export default function Meetings() {
         <CalendarView meetings={rows} onPick={(date) => { set({ date }); setView('list'); }} />
       ) : (
         <>
-          {rows.length === 0 && <Empty text={all.length ? 'No meetings match these filters. Select Clear to see all.' : 'You have no meetings yet.'} />}
+          {rows.length === 0 && <Empty text={all.length ? 'No meetings match these filters.' : 'You have no meetings yet.'} />}
           <div className="grid gap-3 lg:grid-cols-2">
             {rows.map((m) => <MeetingCard key={m.id} meeting={m} onEdit={(x) => setModal({ type: 'form', m: x })} onCancel={(x) => setModal({ type: 'cancel', m: x })} />)}
           </div>
