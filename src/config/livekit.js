@@ -4,11 +4,17 @@
 
 export const roomName = (m) => `PromiseTrack-${m.roomCode || m.id}`;
 
-export const meetingRoomPath = (role, m) => `/${role}/meetings/${m.id}/room`;
+export const meetingRoomPath = (role, m) => `/${role}/meetings/${encodeURIComponent(m.id)}/room`;
+
+function basePrefix() {
+  const base = import.meta.env.BASE_URL || '/';
+  return base.endsWith('/') ? base : `${base}/`;
+}
+
+/** Full in-app meeting room URL respecting Vite/GitHub Pages BASE_URL. */
+export const meetingRoomUrl = (role, m) =>
+  `${window.location.origin}${basePrefix()}${encodeURIComponent(role)}/meetings/${encodeURIComponent(m.id)}/room`;
 
 /** Role-agnostic in-app link that routes authorized users to their dashboard's meeting room. */
-export function inviteLink(m) {
-  const base = import.meta.env.BASE_URL || '/';
-  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
-  return `${window.location.origin}${normalizedBase}meetings/${encodeURIComponent(m.id)}/room`;
-}
+export const inviteLink = (m) =>
+  `${window.location.origin}${basePrefix()}meetings/${encodeURIComponent(m.id)}/room`;

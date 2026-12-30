@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { MoreVertical } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
-import { meetingRoomPath } from '../../config/livekit';
+import { Link } from 'react-router-dom';
+import { meetingRoomUrl } from '../../config/livekit';
 import { useApp } from '../../context/AppContext';
 import { useToast } from '../../context/ToastContext';
 import { canJoin } from '../../utils/meetings';
@@ -19,10 +19,13 @@ export const ButtonLink = ({ to, secondary, children }) => (
 
 export function JoinMeetingButton({ meeting, children = 'Join meeting' }) {
   const { user } = useApp();
-  const navigate = useNavigate();
   if (!meeting || !user || !canJoin(meeting)) return null;
+  const handleJoin = () => {
+    const url = meetingRoomUrl(user.role, meeting);
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
   return (
-    <Button onClick={() => navigate(meetingRoomPath(user.role, meeting))}>
+    <Button onClick={handleJoin}>
       {children}
     </Button>
   );
