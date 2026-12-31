@@ -165,6 +165,9 @@ function ConnectionBadge({ state }) {
   );
 }
 
+const UNSUPPORTED_SHARE_MSG =
+  'Screen sharing is not supported in this mobile browser (such as Chrome on Android). You can still view screens shared by other participants, or join from Chrome, Edge, or Firefox on a desktop computer to share your screen.';
+
 function shareKeyOf(trackRef) {
   return trackRef.publication?.trackSid ?? `${trackRef.participant.identity}-${trackRef.source}`;
 }
@@ -303,7 +306,7 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, onNotify, deviceError, 
 
   const toggleScreenShare = useCallback(async () => {
     if (!canScreenShare) {
-      onDeviceError('Screen sharing is not supported in this browser. Try a desktop browser such as Chrome, Edge, or Firefox.');
+      onDeviceError(UNSUPPORTED_SHARE_MSG);
       return;
     }
     setToggling((s) => ({ ...s, screen: true }));
@@ -334,7 +337,7 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, onNotify, deviceError, 
       } else if (err?.name === 'NotAllowedError') {
         onDeviceError('Screen sharing was cancelled or permission was denied. Allow screen recording permission in your browser settings and try again.');
       } else if (err?.name === 'NotSupportedError') {
-        onDeviceError('Screen sharing is not supported in this browser.');
+        onDeviceError(UNSUPPORTED_SHARE_MSG);
       } else if (err?.name === 'InvalidStateError') {
         onDeviceError('Screen sharing is not available right now. Please try again.');
       } else {
@@ -579,18 +582,21 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, onNotify, deviceError, 
         <button
           type="button"
           onClick={toggleScreenShare}
-          disabled={toggling.screen || !canScreenShare}
+          disabled={toggling.screen}
+          aria-disabled={!canScreenShare}
           aria-pressed={isScreenShareEnabled}
           aria-label={isScreenShareEnabled ? 'Stop sharing screen' : 'Share screen'}
           title={
             canScreenShare
               ? (isScreenShareEnabled ? 'Stop sharing screen' : 'Share screen')
-              : 'Screen sharing is not supported in this browser (use Chrome, Edge, or Firefox on desktop)'
+              : 'Screen sharing is not supported in this mobile browser (you can still view shared screens)'
           }
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
             isScreenShareEnabled
               ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-              : 'bg-white/10 text-white hover:bg-white/20'
+              : !canScreenShare
+                ? 'bg-white/10 text-slate-300 opacity-60 hover:bg-white/15'
+                : 'bg-white/10 text-white hover:bg-white/20'
           }`}
         >
           {toggling.screen ? (
