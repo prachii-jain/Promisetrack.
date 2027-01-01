@@ -79,12 +79,38 @@ function formatDeviceError(failure, kind) {
 function gridColsClass(count) {
   if (count <= 1) return 'grid-cols-1 max-w-4xl';
   if (count === 2) return 'grid-cols-1 md:grid-cols-2 max-w-6xl';
-  if (count <= 4) return 'grid-cols-1 sm:grid-cols-2 max-w-6xl';
-  if (count <= 6) return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 max-w-7xl';
+  if (count <= 4) return 'grid-cols-2 sm:grid-cols-2 max-w-6xl';
+  if (count <= 6) return 'grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 max-w-7xl';
   return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 max-w-7xl';
 }
 
-function ParticipantTile({ trackRef, isScreenShare = false, compact = false }) {
+function compactStripGridClass(count) {
+  if (count <= 1) return 'grid-cols-1 max-w-56 mx-auto sm:max-w-xs';
+  if (count === 2) return 'grid-cols-2 sm:max-w-xl sm:mx-auto';
+  if (count === 3) return 'grid-cols-2 sm:grid-cols-3';
+  if (count === 4) return 'grid-cols-2 sm:grid-cols-4';
+  return 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4';
+}
+
+function sortCameraTracksStable(tracks) {
+  return [...tracks].sort((a, b) => {
+    const pA = a.participant;
+    const pB = b.participant;
+    if (pA.isLocal !== pB.isLocal) return pA.isLocal ? -1 : 1;
+    const tA = pA.joinedAt instanceof Date ? pA.joinedAt.getTime() : 0;
+    const tB = pB.joinedAt instanceof Date ? pB.joinedAt.getTime() : 0;
+    if (tA !== tB) return tA - tB;
+    return String(pA.identity || '').localeCompare(String(pB.identity || ''));
+  });
+}
+
+function ParticipantTile({
+  trackRef,
+  isScreenShare = false,
+  compact = false,
+  fullSpanMobile = false,
+  centerHalfMobile = false,
+}) {
   const participant = trackRef.participant;
   const displayName = participant.name || participant.identity || 'Participant';
   const role = parseRole(participant.metadata);
@@ -96,35 +122,51 @@ function ParticipantTile({ trackRef, isScreenShare = false, compact = false }) {
     && trackRef.publication.track,
   );
   const micEnabled = participant.isMicrophoneEnabled;
+  const layoutClass = centerHalfMobile
+    ? 'col-span-2 w-[calc(50%-0.25rem)] justify-self-center sm:col-span-1 sm:w-full'
+    : fullSpanMobile
+      ? 'col-span-2 w-full sm:col-span-1'
+      : 'w-full';
+  const sizeClass = compact
+    ? 'aspect-[4/3] sm:aspect-video lg:shrink-0'
+    : isScreenShare
+      ? 'h-full min-h-[240px]'
+      : fullSpanMobile
+        ? 'aspect-video sm:min-h-[160px]'
+        : 'aspect-[4/3] sm:aspect-video sm:min-h-[160px]';
 
   return (
     <div
-      className={`relative flex w-full overflow-hidden rounded-2xl border bg-navy-800 shadow-sm transition ${
+      className={`relative flex min-w-0 overflow-hidden rounded-2xl border bg-navy-800 shadow-sm transition ${layoutClass} ${
         isSpeaking ? 'border-emerald-400 ring-2 ring-emerald-400/40' : 'border-white/10'
-      } ${compact ? 'aspect-video min-w-44 shrink-0 sm:min-w-52' : isScreenShare ? 'h-full min-h-[240px]' : 'aspect-video min-h-[160px]'}`}
+      } ${sizeClass}`}
     >
       {hasVideo ? (
         <VideoTrack
           trackRef={trackRef}
-          className={`h-full w-full ${isScreenShare ? 'bg-slate-950 object-contain' : 'object-cover'} ${
-            isLocal && !isScreenShare ? '-scale-x-100' : ''
-          }`}
+          className={`h-full w-full ${
+            isScreenShare ? 'bg-slate-950 object-contain' : 'bg-navy-900 object-contain sm:bg-transparent sm:object-cover'
+          } ${isLocal && !isScreenShare ? '-scale-x-100' : ''}`}
         />
       ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-navy-800 to-navy-900 p-4">
+        <div
+          className={`flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-navy-800 to-navy-900 ${
+            compact ? 'gap-1 p-2' : 'gap-1.5 p-2.5 sm:gap-2 sm:p-4'
+          }`}
+        >
           <span
             className={`flex items-center justify-center rounded-full bg-navy-600 font-bold text-white shadow-inner ring-2 ring-white/15 ${
-              compact ? 'size-10 text-sm' : 'size-16 text-xl sm:size-20 sm:text-2xl'
+              compact ? 'size-9 text-xs sm:size-10 sm:text-sm' : 'size-12 text-base sm:size-20 sm:text-2xl'
             }`}
           >
             {initialsOf(displayName)}
           </span>
-          {!compact && <span className="truncate text-xs text-slate-300">Camera off</span>}
+          {!compact && <span className="truncate text-[11px] text-slate-300 sm:text-xs">Camera off</span>}
         </div>
       )}
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-navy-900/90 via-navy-900/40 to-transparent px-3 py-2">
-        <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-white">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-1.5 bg-gradient-to-t from-navy-900/90 via-navy-900/40 to-transparent px-2 py-1.5 sm:gap-2 sm:px-3 sm:py-2">
+        <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-white sm:text-xs">
           <span className="truncate">
             {isScreenShare ? `${displayName} · Screen` : `${displayName}${isLocal ? ' (You)' : ''}`}
           </span>
@@ -137,7 +179,7 @@ function ParticipantTile({ trackRef, isScreenShare = false, compact = false }) {
         {!isScreenShare && (
           <span
             aria-label={micEnabled ? 'Microphone on' : 'Microphone muted'}
-            className={`flex size-6 shrink-0 items-center justify-center rounded-full ${
+            className={`flex size-5 shrink-0 items-center justify-center rounded-full sm:size-6 ${
               micEnabled ? 'bg-emerald-500/80 text-white' : 'bg-red-600/90 text-white'
             }`}
           >
@@ -203,9 +245,13 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, onNotify, deviceError, 
     [{ source: Track.Source.ScreenShare, withPlaceholder: false }],
     { onlySubscribed: false },
   );
-  const cameraTracks = useTracks(
+  const rawCameraTracks = useTracks(
     [{ source: Track.Source.Camera, withPlaceholder: true }],
     { onlySubscribed: false },
+  );
+  const cameraTracks = useMemo(
+    () => sortCameraTracksStable(rawCameraTracks),
+    [rawCameraTracks],
   );
 
   const activeScreenShare = useMemo(() => {
@@ -436,7 +482,7 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, onNotify, deviceError, 
       </div>
 
       {/* Stage / Participant Grid */}
-      <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4">
+      <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden p-3 sm:p-4">
         {connectionState === ConnectionState.Connecting || connectionState === ConnectionState.Disconnected ? (
           <div className="m-auto flex flex-col items-center gap-3 text-slate-200">
             <Loader2 size={32} className="animate-spin text-sky-300" />
@@ -444,7 +490,7 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, onNotify, deviceError, 
           </div>
         ) : activeScreenShare ? (
           <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
-            <div className="flex min-h-[260px] flex-1 flex-col gap-2">
+            <div className="flex min-h-[260px] min-w-0 flex-1 flex-col gap-2">
               {screenTracks.length > 1 && (
                 <div role="tablist" aria-label="Shared screens" className="flex flex-wrap gap-1.5">
                   {screenTracks.map((trackRef) => {
@@ -523,24 +569,37 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, onNotify, deviceError, 
               </div>
             </div>
 
-            <div className="flex gap-2 overflow-x-auto pb-1 lg:w-60 lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden lg:pb-0">
-              {cameraTracks.map((trackRef) => (
-                <ParticipantTile
-                  key={shareKeyOf(trackRef)}
-                  trackRef={trackRef}
-                  compact
-                />
-              ))}
+            <div
+              className={`grid w-full gap-2 ${compactStripGridClass(cameraTracks.length)} lg:mx-0 lg:flex lg:w-60 lg:max-w-none lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden`}
+            >
+              {cameraTracks.map((trackRef, idx) => {
+                const count = cameraTracks.length;
+                const centerHalfMobile = count > 2 && count % 2 === 1 && idx === count - 1;
+                return (
+                  <ParticipantTile
+                    key={shareKeyOf(trackRef)}
+                    trackRef={trackRef}
+                    compact
+                    centerHalfMobile={centerHalfMobile}
+                  />
+                );
+              })}
             </div>
           </div>
         ) : (
-          <div className={`mx-auto my-auto grid w-full gap-3 ${gridColsClass(cameraTracks.length)}`}>
-            {cameraTracks.map((trackRef) => (
-              <ParticipantTile
-                key={shareKeyOf(trackRef)}
-                trackRef={trackRef}
-              />
-            ))}
+          <div className={`mx-auto my-auto grid w-full gap-2 sm:gap-3 ${gridColsClass(cameraTracks.length)}`}>
+            {cameraTracks.map((trackRef, idx) => {
+              const count = cameraTracks.length;
+              const isLastOdd = count > 2 && count % 2 === 1 && idx === count - 1;
+              return (
+                <ParticipantTile
+                  key={shareKeyOf(trackRef)}
+                  trackRef={trackRef}
+                  fullSpanMobile={count === 3 && isLastOdd}
+                  centerHalfMobile={count > 3 && isLastOdd}
+                />
+              );
+            })}
           </div>
         )}
       </main>
