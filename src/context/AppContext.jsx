@@ -219,7 +219,14 @@ export function AppProvider({ children }) {
 
   const completePasswordSetup = async (password, { markInvite = false, signOutAfter = false } = {}) => {
     const { error } = await supabase.auth.updateUser({ password });
-    if (error) throw error;
+    if (error) {
+      // If a first-time invitee already saved this exact password on an earlier attempt
+      // where mark_invite_accepted failed, proceed to finalize invite acceptance instead
+      // of trapping them on the invite screen with a "same password" error.
+      const isSamePassword = String(error.code ?? '').toLowerCase() === 'same_password'
+        || String(error.message ?? '').toLowerCase().includes('different from the old password');
+      if (!(markInvite && isSamePassword)) throw error;
+    }
     if (markInvite) {
       const { error: inviteErr } = await supabase.rpc('mark_invite_accepted');
       if (inviteErr) throw inviteErr;
