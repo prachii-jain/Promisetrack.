@@ -10,7 +10,7 @@ import {
   useRoomContext,
   useTracks,
 } from '@livekit/components-react';
-import { ConnectionState, RoomEvent, Track } from 'livekit-client';
+import { ConnectionState, DisconnectReason, RoomEvent, Track } from 'livekit-client';
 import {
   AlertTriangle,
   Copy,
@@ -34,8 +34,44 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { inviteLink, roomName as getRoomName } from '../../config/livekit';
 import { useApp } from '../../context/AppContext';
 import { useToast } from '../../context/ToastContext';
+import { supabase } from '../../lib/supabase';
 import { requestLiveKitToken } from '../../services/api';
 import { canJoin } from '../../utils/meetings';
+
+const STATUS_POLL_MS = 5000;
+const CLOSE_CHECK_DELAY_MS = 300;
+const FALLBACK_REDIRECT_MS = 1800;
+
+const EXIT_COPY = {
+  ended: {
+    title: 'This meeting has ended',
+    closing: 'Closing this tab…',
+    blocked: 'Your browser did not allow this tab to close automatically. Returning to Meetings…',
+  },
+  cancelled: {
+    title: 'This meeting was cancelled',
+    closing: 'Closing this tab…',
+    blocked: 'Your browser did not allow this tab to close automatically. Returning to Meetings…',
+  },
+  left: {
+    title: 'You left the meeting',
+    closing: 'Closing this tab…',
+    blocked: 'Your browser did not allow this tab to close automatically. Returning to Meetings…',
+  },
+};
+
+function disconnectMessageFor(reason) {
+  if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
+    return 'You were removed from the meeting.';
+  }
+  if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
+    return 'You joined this meeting from another tab or device.';
+  }
+  if (reason === DisconnectReason.SERVER_SHUTDOWN) {
+    return 'The meeting server restarted. Please try joining again.';
+  }
+  return 'You were disconnected from the meeting.';
+}
 
 function initialsOf(name) {
   return String(name || '?')
@@ -231,6 +267,7 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, onNotify, deviceError, 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const stageRef = useRef(null);
   const unmountingRef = useRef(false);
+  const localLeaveRef = useRef(false);
 
   const canScreenShare = useMemo(
     () => typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function',
@@ -395,6 +432,8 @@ function ActiveMeetingUI({ meeting, onLeave, onCopyLink, onNotify, deviceError, 
   }, [canScreenShare, localParticipant, isScreenShareEnabled, onClearDeviceError, onDeviceError, onNotify]);
 
   const handleLeave = useCallback(() => {
+    if (localLeaveRef.current) return;
+    localLeaveRef.current = true;
     unmountingRef.current = true;
     room.disconnect().catch(() => {});
     onLeave();
@@ -691,22 +730,145 @@ export default function VideoMeetingRoom() {
 
   const m = scope.meetings.find((x) => x.id === meetingId);
   const [allowed] = useState(() => Boolean(m && canJoin(m)));
-  const [stage, setStage] = useState('prejoin'); // prejoin | loading | live | error
+  const [stage, setStage] = useState('prejoin'); // prejoin | loading | live | error | closing
   const [camEnabled, setCamEnabled] = useState(true);
   const [micEnabled, setMicEnabled] = useState(true);
   const [conn, setConn] = useState(null); // { token, url, roomName }
   const [errorMsg, setErrorMsg] = useState('');
   const [deviceError, setDeviceError] = useState('');
+  const [exitReason, setExitReason] = useState('left'); // left | ended | cancelled
+  const [closeBlocked, setCloseBlocked] = useState(false);
+
+  const mountedRef = useRef(false);
   const leavingRef = useRef(false);
+  const exitTriggeredRef = useRef(false);
+  const navigatedRef = useRef(false);
+  const closeCheckTimerRef = useRef(null);
+  const redirectTimerRef = useRef(null);
+
+  const clearExitTimers = useCallback(() => {
+    if (closeCheckTimerRef.current) {
+      clearTimeout(closeCheckTimerRef.current);
+      closeCheckTimerRef.current = null;
+    }
+    if (redirectTimerRef.current) {
+      clearTimeout(redirectTimerRef.current);
+      redirectTimerRef.current = null;
+    }
+  }, []);
+
+  const navigateToMeetings = useCallback(() => {
+    if (navigatedRef.current) return;
+    navigatedRef.current = true;
+    leavingRef.current = true;
+    clearExitTimers();
+    navigate(`/${user.role}/meetings`, { replace: true });
+  }, [clearExitTimers, navigate, user.role]);
+
+  const exitMeeting = useCallback((reason = 'left') => {
+    if (exitTriggeredRef.current) return;
+    exitTriggeredRef.current = true;
+    leavingRef.current = true;
+    clearExitTimers();
+    setExitReason(reason);
+    setCloseBlocked(false);
+    setConn(null);
+    setStage('closing');
+
+    // Attempt to close synchronously so click-initiated leaves keep the user gesture.
+    try {
+      window.close();
+    } catch {
+      // Browser blocked closing — fall through to same-tab message + redirect.
+    }
+
+    closeCheckTimerRef.current = setTimeout(() => {
+      closeCheckTimerRef.current = null;
+      if (!mountedRef.current || window.closed) return;
+      setCloseBlocked(true);
+      redirectTimerRef.current = setTimeout(() => {
+        redirectTimerRef.current = null;
+        if (!mountedRef.current || window.closed) return;
+        navigateToMeetings();
+      }, FALLBACK_REDIRECT_MS);
+    }, CLOSE_CHECK_DELAY_MS);
+  }, [clearExitTimers, navigateToMeetings]);
 
   const back = useCallback(() => {
-    leavingRef.current = true;
-    navigate(`/${user.role}/meetings`);
-  }, [navigate, user.role]);
+    navigateToMeetings();
+  }, [navigateToMeetings]);
 
-  useEffect(() => () => {
-    leavingRef.current = true;
-  }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    const onPageHide = () => clearExitTimers();
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      mountedRef.current = false;
+      window.removeEventListener('pagehide', onPageHide);
+      clearExitTimers();
+    };
+  }, [clearExitTimers]);
+
+  // React immediately if meeting status updates in app state (e.g. same-tab/context refresh).
+  useEffect(() => {
+    if (!allowed || !m || stage === 'closing') return;
+    if (m.status === 'Completed') {
+      exitMeeting('ended');
+    } else if (m.status === 'Cancelled') {
+      exitMeeting('cancelled');
+    }
+  }, [allowed, m, stage, exitMeeting]);
+
+  // Poll the meeting row while active so host-ended/cancelled/expired meetings exit all participants.
+  useEffect(() => {
+    if (!allowed || !meetingId || stage === 'closing') return undefined;
+    let cancelled = false;
+    let checking = false;
+
+    const checkMeetingStatus = async () => {
+      if (cancelled || checking || exitTriggeredRef.current) return;
+      checking = true;
+      try {
+        const { data: row, error } = await supabase
+          .from('meetings')
+          .select('id, status, starts_at, duration_minutes')
+          .eq('id', meetingId)
+          .maybeSingle();
+        if (cancelled || exitTriggeredRef.current || error) return;
+        if (!row || row.status === 'Completed') {
+          exitMeeting('ended');
+          return;
+        }
+        if (row.status === 'Cancelled') {
+          exitMeeting('cancelled');
+          return;
+        }
+        const startMs = new Date(row.starts_at).getTime();
+        const endMs = startMs + (row.duration_minutes > 0 ? row.duration_minutes : 30) * 60_000;
+        if (!Number.isNaN(endMs) && Date.now() >= endMs) {
+          exitMeeting('ended');
+        }
+      } catch {
+        // Ignore transient network errors while polling; LiveKit handles connectivity drops.
+      } finally {
+        checking = false;
+      }
+    };
+
+    const intervalId = setInterval(checkMeetingStatus, STATUS_POLL_MS);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkMeetingStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [allowed, meetingId, stage, exitMeeting]);
 
   const copyLink = useCallback(() => {
     if (!m) return;
@@ -717,7 +879,7 @@ export default function VideoMeetingRoom() {
   }, [m, toast]);
 
   const join = useCallback(async () => {
-    if (!m) return;
+    if (!m || exitTriggeredRef.current) return;
     if (!navigator.onLine) {
       setErrorMsg('You appear to be offline. Check your internet connection and try again.');
       setStage('error');
@@ -729,32 +891,73 @@ export default function VideoMeetingRoom() {
     setStage('loading');
     try {
       const data = await requestLiveKitToken(m.id);
+      if (!mountedRef.current || exitTriggeredRef.current) return;
       setConn(data);
       setStage('live');
     } catch (err) {
+      if (!mountedRef.current || exitTriggeredRef.current) return;
       setErrorMsg(err?.message || 'Unable to join the meeting right now.');
       setStage('error');
     }
   }, [m]);
 
   const handleRoomError = useCallback((err) => {
+    if (leavingRef.current || exitTriggeredRef.current) return;
     setErrorMsg(err?.message || 'Connection to the video server failed. Please try again.');
     setConn(null);
     setStage('error');
   }, []);
 
-  const handleDisconnected = useCallback(() => {
-    if (leavingRef.current) return;
+  const handleDisconnected = useCallback((reason) => {
+    if (leavingRef.current || exitTriggeredRef.current) return;
+    if (reason === DisconnectReason.ROOM_DELETED || reason === DisconnectReason.ROOM_CLOSED) {
+      exitMeeting('ended');
+      return;
+    }
+    if (reason === DisconnectReason.CLIENT_INITIATED) {
+      exitMeeting('left');
+      return;
+    }
     setConn(null);
-    setErrorMsg('You were disconnected from the meeting.');
+    setErrorMsg(disconnectMessageFor(reason));
     setStage('error');
-  }, []);
+  }, [exitMeeting]);
 
   const handleMediaFailure = useCallback((failure, kind) => {
     const msg = formatDeviceError(failure, kind);
     setDeviceError(msg);
     toast(msg, 'error');
   }, [toast]);
+
+  const handleLeaveClick = useCallback(() => {
+    exitMeeting('left');
+  }, [exitMeeting]);
+
+  if (stage === 'closing') {
+    const copy = EXIT_COPY[exitReason] ?? EXIT_COPY.left;
+    return (
+      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-navy-900 p-6 text-center text-white">
+        <div className="w-full max-w-sm space-y-4 rounded-2xl border border-white/10 bg-navy-800 p-6 shadow-xl">
+          <div className="flex justify-center"><Logo light /></div>
+          <div className="space-y-1.5">
+            <h1 className="text-lg font-bold text-white">{copy.title}</h1>
+            <p className="text-sm text-slate-300" role="status">
+              {closeBlocked ? copy.blocked : copy.closing}
+            </p>
+          </div>
+          {!closeBlocked ? (
+            <div className="flex justify-center pt-1">
+              <Loader2 size={24} className="animate-spin text-sky-300" />
+            </div>
+          ) : (
+            <Button className="w-full" onClick={navigateToMeetings}>
+              Go to Meetings
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (!m || !allowed) {
     return (
@@ -785,7 +988,7 @@ export default function VideoMeetingRoom() {
         >
           <ActiveMeetingUI
             meeting={m}
-            onLeave={back}
+            onLeave={handleLeaveClick}
             onCopyLink={copyLink}
             onNotify={toast}
             deviceError={deviceError}
