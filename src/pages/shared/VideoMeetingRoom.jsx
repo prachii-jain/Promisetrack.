@@ -166,7 +166,7 @@ function ConnectionBadge({ state }) {
 }
 
 const UNSUPPORTED_SHARE_MSG =
-  'Screen sharing is not supported in this mobile browser (such as Chrome on Android). You can still view screens shared by other participants, or join from Chrome, Edge, or Firefox on a desktop computer to share your screen.';
+  "Screen sharing isn't supported on Android browsers. You can view shared screens, but use a laptop or desktop to share your screen.";
 
 function shareKeyOf(trackRef) {
   return trackRef.publication?.trackSid ?? `${trackRef.participant.identity}-${trackRef.source}`;
